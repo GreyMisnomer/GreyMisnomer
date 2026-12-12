@@ -11,12 +11,12 @@ use greymisnomerd::genesis::{
     apply_genesis_to_storage, generate_genesis_v2, GenesisKeyBundle, GenesisV2, GENESIS_FILE_NAME,
     GENESIS_KEYS_FILE_NAME,
 };
-use greymisnomerd::rpc::{start_rpc_server, AppState};
+use greymisnomerd::p2p_transport::parse_peer_target;
+use greymisnomerd::rpc::{start_p2p_ws_server, start_rpc_server, AppState};
 use greymisnomerd::storage::ChainStorage;
 use greymisnomerd::tile_sync;
 use std::collections::BTreeMap;
 use std::fs;
-use std::net::ToSocketAddrs;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
@@ -158,18 +158,9 @@ async fn main() -> Result<()> {
         .clone()
         .unwrap_or_else(|| format!("node-{}", &hex::encode(fastrand_bytes())[..8]));
 
-    let mut bootstrap_addrs = Vec::new();
+    let mut peer_targets = Vec::with_capacity(config.peers.len());
     for p in &config.peers {
-        if let Ok(resolved) = p.to_socket_addrs() {
-            for addr in resolved {
-                if addr.is_ipv4() || bootstrap_addrs.is_empty() {
-                    bootstrap_addrs.push(addr);
-                    break;
-                }
-            }
-        } else {
-            tracing::warn!("Could not resolve bootstrap peer address: {p}");
-        }
+        peer_targets.push(parse_peer_target(p).map_err(|e| anyhow::anyhow!(e))?);
     }
 
     let p2p_cfg = greymisnomerd::p2p::P2pConfig {
@@ -177,16 +168,28 @@ async fn main() -> Result<()> {
             .parse()
             .unwrap_or_else(|_| std::net::SocketAddr::from(([0, 0, 0, 0], config.p2p_port))),
         node_id,
-        bootstrap_peers: bootstrap_addrs,
+        bootstrap_peers: Vec::new(),
         enable_relay: config.enable_relay,
     };
+
+    if let Some(ref proxy) = config.socks5_proxy {
+        info!(
+            "P2P SOCKS5 proxy enabled: {proxy} (onion_only={})",
+            config.onion_only
+        );
+    } else if config.onion_only {
+        info!("P2P onion-only mode enabled via default Tor SOCKS5 (127.0.0.1:9050)");
+    }
 
     let mempool = Arc::new(tokio::sync::Mutex::new(
         greymisnomerd::mempool::Mempool::new(0),
     ));
     let mut mesh_builder =
         greymisnomerd::p2p::P2pMesh::new(p2p_cfg, mempool, Arc::new(storage.clone()))
-            .with_chain_sync(storage.clone(), event_tx.clone());
+            .with_chain_sync(storage.clone(), event_tx.clone())
+            .with_peer_targets(peer_targets)
+            .with_socks5(config.socks5_proxy.clone(), config.onion_only)
+            .with_ipv6(!config.no_ipv6);
 
     if let Some(ref seq_kp) = sequencer_key {
         mesh_builder = mesh_builder.with_sequencer_key(Arc::clone(seq_kp));
@@ -199,6 +202,17 @@ async fn main() -> Result<()> {
             tracing::warn!("P2P mesh error: {e}");
         }
     });
+
+    if let Some(ws_port) = config.p2p_ws_port {
+        let ws_bind = format!("0.0.0.0:{ws_port}");
+        let ws_listener = TcpListener::bind(&ws_bind).await?;
+        let ws_mesh = Arc::clone(&p2p_mesh);
+        tokio::spawn(async move {
+            if let Err(e) = start_p2p_ws_server(ws_mesh, ws_listener).await {
+                tracing::error!("P2P WebSocket listener error: {e}");
+            }
+        });
+    }
 
     let mut app_state = AppState::new(
         storage.clone(),

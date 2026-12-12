@@ -38,6 +38,16 @@ Since Bob needs TCP access to Alice's Port `9483` (while Bob does **not** need i
 * **Option C3 — Both Behind Strict NATs via Self-Hosted Relay (`sovereign/relay/`):**
   1. Deploy a third node on a public VPS (`docker compose -f sovereign/relay/docker-compose.yml up -d` or run `greymisnomerd --genesis genesis_v2.json --enable-relay --p2p-port 9483`).
   2. Both Alice and Bob pass `--peer <VPS_IP>:9483`. Both dial outbound to the VPS relay and sync bidirectionally.
+* **Option C4 — Firewall-Proof Port-443 WebSocket (`wss://` via `cloudflared` — Zero VPN on Bob's PC!):**
+  *Use this when mobile hotspots or corporate Wi-Fi block non-443 TCP ports (`9483`, `8333`) and restrict VPN installs.*
+  1. Alice adds `--p2p-ws-port 9484` (exposing **only** `/v1/p2p/ws` with zero RPC endpoints exposed).
+  2. Alice starts a zero-account Port-443 TLS tunnel forced over TCP/443:
+     `cloudflared tunnel --url http://127.0.0.1:9484 --protocol http2`
+  3. Alice shares the generated `https://<random>.trycloudflare.com` URL; Bob connects over Port 443 using:
+     `--peer "wss://<random>.trycloudflare.com/v1/p2p/ws"`
+* **Option C5 — Tor `.onion` Hidden Service (`$0` Decentralized NAT-to-NAT, No Tunnel SaaS):**
+  1. Start local Tor (`127.0.0.1:9050` or Tor Browser `127.0.0.1:9150`) with a HiddenServicePort forwarding `9483 -> 127.0.0.1:9483`.
+  2. Bob dials `--peer "<alice_v3_id>.onion:9483" --socks5 127.0.0.1:9050 --onion-only`. Both `GM2P` TCP and `wss://` work over Tor with zero DNS leaks.
 
 ---
 

@@ -73,6 +73,22 @@ pub struct DaemonConfig {
     /// Run in isolated local regtest mode
     #[arg(long, default_value_t = false)]
     pub regtest: bool,
+
+    /// Optional dedicated P2P-only WebSocket listener port (exposes /v1/p2p/ws only; safe for Port 443 reverse tunnels)
+    #[arg(long = "p2p-ws-port", env = "GM_P2P_WS_PORT")]
+    pub p2p_ws_port: Option<u16>,
+
+    /// Optional SOCKS5 proxy address (e.g. 127.0.0.1:9050 for Tor .onion & firewall traversal)
+    #[arg(long = "socks5", env = "GM_SOCKS5")]
+    pub socks5_proxy: Option<String>,
+
+    /// Require all outbound P2P connections to traverse --socks5 (defaulting to 127.0.0.1:9050; no direct clearnet dials)
+    #[arg(long = "onion-only", default_value_t = false, env = "GM_ONION_ONLY")]
+    pub onion_only: bool,
+
+    /// Disable automatic IPv6 dual-stack companion listener ([::]:p2p_port)
+    #[arg(long = "no-ipv6", default_value_t = false, env = "GM_NO_IPV6")]
+    pub no_ipv6: bool,
 }
 
 impl Default for DaemonConfig {
@@ -92,6 +108,10 @@ impl Default for DaemonConfig {
             sequencer_keys_file: None,
             no_rpc_auth: false,
             regtest: false,
+            p2p_ws_port: None,
+            socks5_proxy: None,
+            onion_only: false,
+            no_ipv6: false,
         }
     }
 }

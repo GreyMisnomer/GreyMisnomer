@@ -1,18 +1,32 @@
 // src/daemon/src/p2p.rs
-// RFC-008 §2, §5, §9 & Stages 4.5–4.6: Sovereign P2P Node on Port 9483, Buffered WAN Framing & Ledger Sync
+// RFC-008 §2, §5, §9, §10 & Stages 4.5–4.7: Sovereign P2P Mesh
+//
+// Supports raw IPv4/IPv6 TCP (Port 9483), Tor .onion / SOCKS5 proxy (--socks5),
+// and Port-443 TLS WebSocket transport (ws:// / wss:// + /v1/p2p/ws) sharing one
+// unified GM2P frame verification, catch-up sync, and anti-echo broadcast engine.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::ws::{Message as AxumWsMsg, WebSocket as AxumWebSocket};
+use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{broadcast, Mutex, RwLock};
+use tokio::sync::{broadcast, mpsc, Mutex, RwLock};
+use tokio_tungstenite::tungstenite::Message as TungWsMsg;
+use tokio_tungstenite::WebSocketStream;
 use tracing::{debug, info, warn};
 
 use crate::chain_commit::{
     apply_verified_p2p_sync, parse_header_from_checkpoint_note, sequence_and_commit_tx,
 };
 use crate::mempool::Mempool;
+use crate::p2p_transport::{
+    connect_tcp_or_socks5, connect_websocket_peer, MaybeTlsSocket, PeerTarget,
+};
 use crate::p2p_wire::{MessageType, WireFrame, CHECKSUM_LEN, HEADER_LEN, MAX_PAYLOAD_SIZE};
 use crate::storage::ChainStorage;
 use grey_misnomer_core::auth::{Keypair, Signature};
@@ -21,6 +35,8 @@ use grey_misnomer_core::uco_engine::{UcoStoreRead, UcoTransaction};
 
 pub const DEFAULT_P2P_PORT: u16 = 9483;
 const MAX_READ_BUFFER_BYTES: usize = HEADER_LEN + MAX_PAYLOAD_SIZE + (CHECKSUM_LEN * 2);
+const KEEPALIVE_INTERVAL_SECS: u64 = 30;
+const RECONNECT_BACKOFF_SECS: u64 = 3;
 
 #[derive(Debug, Clone)]
 pub struct P2pConfig {
@@ -91,13 +107,18 @@ pub struct TileResponsePayload {
 
 #[derive(Debug, Clone)]
 struct BroadcastEnvelope {
-    origin: Option<SocketAddr>,
+    origin: Option<u64>,
     frame: WireFrame,
 }
 
 pub struct P2pMesh<S: UcoStoreRead + Send + Sync + 'static> {
     config: P2pConfig,
-    peers: Arc<RwLock<HashMap<SocketAddr, PeerInfo>>>,
+    peer_targets: Vec<PeerTarget>,
+    socks5_proxy: Option<String>,
+    onion_only: bool,
+    enable_ipv6: bool,
+    peers: Arc<RwLock<HashMap<u64, PeerInfo>>>,
+    next_conn_id: Arc<AtomicU64>,
     mempool: Arc<Mutex<Mempool>>,
     store: Arc<S>,
     sync_storage: Option<ChainStorage>,
@@ -112,7 +133,12 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
         let (tx_broadcast, _) = broadcast::channel(128);
         Self {
             config,
+            peer_targets: Vec::new(),
+            socks5_proxy: None,
+            onion_only: false,
+            enable_ipv6: true,
             peers: Arc::new(RwLock::new(HashMap::new())),
+            next_conn_id: Arc::new(AtomicU64::new(1)),
             mempool,
             store,
             sync_storage: None,
@@ -140,6 +166,25 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
         self
     }
 
+    /// Configures dynamic peer targets (TCP, `.onion`, `ws://`, `wss://`) with auto-reconnect.
+    pub fn with_peer_targets(mut self, targets: Vec<PeerTarget>) -> Self {
+        self.peer_targets = targets;
+        self
+    }
+
+    /// Configures optional SOCKS5 proxy (e.g. Tor `127.0.0.1:9050`) and `--onion-only` strict mode.
+    pub fn with_socks5(mut self, proxy: Option<String>, onion_only: bool) -> Self {
+        self.socks5_proxy = proxy;
+        self.onion_only = onion_only;
+        self
+    }
+
+    /// Controls automatic `[::]:p2p_port` dual-stack IPv6 companion listener.
+    pub fn with_ipv6(mut self, enabled: bool) -> Self {
+        self.enable_ipv6 = enabled;
+        self
+    }
+
     pub fn node_id(&self) -> &str {
         &self.config.node_id
     }
@@ -162,6 +207,10 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
 
     pub async fn peer_count(&self) -> usize {
         self.peers.read().await.len()
+    }
+
+    fn alloc_conn_id(&self) -> u64 {
+        self.next_conn_id.fetch_add(1, Ordering::Relaxed)
     }
 
     fn current_unix_secs() -> u64 {
@@ -205,10 +254,10 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
             .map_err(|e| format!("Broadcast channel error: {e}"))
     }
 
-    fn forward_except(&self, origin: SocketAddr, frame: WireFrame) {
+    fn forward_except(&self, origin_conn: u64, frame: WireFrame) {
         if self.tx_broadcast.receiver_count() > 0 {
             let _ = self.tx_broadcast.send(BroadcastEnvelope {
-                origin: Some(origin),
+                origin: Some(origin_conn),
                 frame,
             });
         }
@@ -260,51 +309,154 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
             bound_addr, self.config.node_id
         );
 
-        // Connect to initial bootstrap peers
+        // Optional dual-stack IPv6 listener on [::]:p2p_port (unless --onion-only / --no-ipv6)
+        if self.enable_ipv6 && !self.onion_only {
+            if let SocketAddr::V4(v4) = bound_addr {
+                let v6_addr = SocketAddr::from(([0u16; 8], v4.port()));
+                match TcpListener::bind(v6_addr).await {
+                    Ok(v6_listener) => {
+                        info!("[P2P Wire Mesh] Dual-stack IPv6 listening on {v6_addr}");
+                        let self_v6 = Arc::clone(&self);
+                        tokio::spawn(async move {
+                            self_v6.accept_loop(v6_listener).await;
+                        });
+                    }
+                    Err(e) => {
+                        debug!("[P2P Wire Mesh] IPv6 companion listener skipped ({v6_addr}): {e}");
+                    }
+                }
+            }
+        }
+
+        // Legacy static SocketAddr bootstrap peers
         for peer_addr in &self.config.bootstrap_peers {
             let self_clone = Arc::clone(&self);
             let addr = *peer_addr;
             tokio::spawn(async move {
-                if let Err(e) = self_clone.connect_to_peer(addr).await {
-                    debug!("[P2P Wire Mesh] Could not connect to bootstrap peer {addr}: {e}");
-                }
+                let target = PeerTarget::Tcp {
+                    host: addr.ip().to_string(),
+                    port: addr.port(),
+                };
+                self_clone.dial_target_with_reconnect(target).await;
+            });
+        }
+
+        // Dynamic --peer targets (TCP, [IPv6]:port, .onion, ws://, wss://)
+        for target in &self.peer_targets {
+            let self_clone = Arc::clone(&self);
+            let t = target.clone();
+            tokio::spawn(async move {
+                self_clone.dial_target_with_reconnect(t).await;
             });
         }
 
         let self_listener = Arc::clone(&self);
         tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    accept_res = listener.accept() => {
-                        match accept_res {
-                            Ok((stream, remote_addr)) => {
-                                let self_peer = Arc::clone(&self_listener);
-                                tokio::spawn(async move {
-                                    self_peer.handle_connection(stream, remote_addr, true).await;
-                                });
-                            }
-                            Err(e) => {
-                                warn!("[P2P Wire Mesh] Accept error: {e}");
-                            }
-                        }
-                    }
-                    _ = self_listener.shutdown_notify.notified() => {
-                        info!("[P2P Wire Mesh] Shutting down listener");
-                        break;
-                    }
-                }
-            }
+            self_listener.accept_loop(listener).await;
         });
 
         Ok(bound_addr)
     }
 
+    async fn accept_loop(self: Arc<Self>, listener: TcpListener) {
+        loop {
+            tokio::select! {
+                accept_res = listener.accept() => {
+                    match accept_res {
+                        Ok((stream, remote_addr)) => {
+                            let self_peer = Arc::clone(&self);
+                            let conn_id = self_peer.alloc_conn_id();
+                            let label = remote_addr.to_string();
+                            tokio::spawn(async move {
+                                self_peer.handle_tcp_connection(stream, conn_id, label, true).await;
+                            });
+                        }
+                        Err(e) => {
+                            warn!("[P2P Wire Mesh] Accept error: {e}");
+                        }
+                    }
+                }
+                _ = self.shutdown_notify.notified() => {
+                    info!("[P2P Wire Mesh] Shutting down listener");
+                    break;
+                }
+            }
+        }
+    }
+
+    async fn dial_target_with_reconnect(self: Arc<Self>, target: PeerTarget) {
+        let label = target.display_label();
+        loop {
+            match self.connect_target(&target).await {
+                Ok(()) => {
+                    debug!("[P2P Wire Mesh] Peer session ended cleanly for {label}");
+                }
+                Err(e) => {
+                    debug!("[P2P Wire Mesh] Could not connect to peer {label}: {e}");
+                }
+            }
+
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(RECONNECT_BACKOFF_SECS)) => {}
+                _ = self.shutdown_notify.notified() => {
+                    break;
+                }
+            }
+        }
+    }
+
+    async fn connect_target(self: &Arc<Self>, target: &PeerTarget) -> Result<(), String> {
+        match target {
+            PeerTarget::Tcp { host, port } => {
+                let mut stream = connect_tcp_or_socks5(
+                    host,
+                    *port,
+                    self.socks5_proxy.as_deref(),
+                    self.onion_only,
+                )
+                .await?;
+                let ping_bytes = self
+                    .build_ping_frame()
+                    .encode()
+                    .map_err(|e| e.to_string())?;
+                stream
+                    .write_all(&ping_bytes)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let conn_id = self.alloc_conn_id();
+                self.handle_tcp_connection(stream, conn_id, target.display_label(), false)
+                    .await;
+                Ok(())
+            }
+            PeerTarget::WebSocket {
+                url,
+                use_tls,
+                host,
+                port,
+            } => {
+                let ws = connect_websocket_peer(
+                    url,
+                    *use_tls,
+                    host,
+                    *port,
+                    self.socks5_proxy.as_deref(),
+                    self.onion_only,
+                )
+                .await?;
+                let conn_id = self.alloc_conn_id();
+                self.handle_tungstenite_ws_connection(ws, conn_id, target.display_label())
+                    .await;
+                Ok(())
+            }
+        }
+    }
+
+    /// Direct one-shot TCP peer dialer preserved for direct unit/integration tests.
     pub async fn connect_to_peer(self: &Arc<Self>, addr: SocketAddr) -> Result<(), String> {
         let mut stream = TcpStream::connect(addr)
             .await
             .map_err(|e| format!("Connection to {addr} failed: {e}"))?;
 
-        let now = Self::current_unix_secs();
         let ping_frame = self.build_ping_frame();
         let encoded = ping_frame.encode().map_err(|e| e.to_string())?;
         stream
@@ -312,47 +464,50 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
             .await
             .map_err(|e| e.to_string())?;
 
-        let peer_info = PeerInfo {
-            addr: addr.to_string(),
-            node_id: format!("remote-{}", addr.port()),
-            connected_at_secs: now,
-            is_relay: false,
-        };
-
-        self.peers.write().await.insert(addr, peer_info);
+        let conn_id = self.alloc_conn_id();
+        self.register_peer(
+            conn_id,
+            &addr.to_string(),
+            format!("remote-{}", addr.port()),
+        )
+        .await;
 
         let self_clone = Arc::clone(self);
         tokio::spawn(async move {
-            self_clone.handle_connection(stream, addr, false).await;
+            self_clone
+                .handle_tcp_connection(stream, conn_id, addr.to_string(), false)
+                .await;
         });
 
         Ok(())
     }
 
-    async fn handle_connection(
+    async fn register_peer(&self, conn_id: u64, peer_label: &str, default_node_id: String) {
+        let now = Self::current_unix_secs();
+        let mut peers = self.peers.write().await;
+        peers.entry(conn_id).or_insert_with(|| PeerInfo {
+            addr: peer_label.to_string(),
+            node_id: default_node_id,
+            connected_at_secs: now,
+            is_relay: false,
+        });
+    }
+
+    async fn handle_tcp_connection(
         &self,
         mut stream: TcpStream,
-        remote_addr: SocketAddr,
+        conn_id: u64,
+        peer_label: String,
         send_initial_ping: bool,
     ) {
-        let now = Self::current_unix_secs();
-
-        // Register connection entry without clobbering pre-seeded outbound info
-        {
-            let mut peers = self.peers.write().await;
-            peers.entry(remote_addr).or_insert_with(|| PeerInfo {
-                addr: remote_addr.to_string(),
-                node_id: format!("peer-{}", remote_addr.port()),
-                connected_at_secs: now,
-                is_relay: false,
-            });
-        }
+        self.register_peer(conn_id, &peer_label, format!("peer-{conn_id}"))
+            .await;
 
         if send_initial_ping {
             if let Ok(encoded) = self.build_ping_frame().encode() {
                 if let Err(e) = stream.write_all(&encoded).await {
-                    debug!("[P2P Wire Mesh] Initial ping write error to {remote_addr}: {e}");
-                    self.peers.write().await.remove(&remote_addr);
+                    debug!("[P2P Wire Mesh] Initial ping write error to {peer_label}: {e}");
+                    self.peers.write().await.remove(&conn_id);
                     return;
                 }
             }
@@ -360,24 +515,32 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
 
         let mut buf = vec![0u8; 65536];
         let mut read_acc: Vec<u8> = Vec::with_capacity(4096);
+        let (direct_tx, mut direct_rx) = mpsc::channel::<WireFrame>(128);
         let mut bcast_rx = self.tx_broadcast.subscribe();
+        let mut keepalive = tokio::time::interval(Duration::from_secs(KEEPALIVE_INTERVAL_SECS));
+        keepalive.tick().await;
 
         loop {
             tokio::select! {
-                _ = self.shutdown_notify.notified() => {
-                    break;
+                _ = self.shutdown_notify.notified() => break,
+                _ = keepalive.tick() => {
+                    if let Ok(encoded) = self.build_ping_frame().encode() {
+                        if stream.write_all(&encoded).await.is_err() {
+                            break;
+                        }
+                    }
                 }
                 read_res = stream.read(&mut buf) => {
                     match read_res {
                         Ok(0) => {
-                            debug!("[P2P Wire Mesh] Peer {remote_addr} disconnected");
+                            debug!("[P2P Wire Mesh] Peer {peer_label} disconnected");
                             break;
                         }
                         Ok(n) => {
                             read_acc.extend_from_slice(&buf[..n]);
                             if read_acc.len() > MAX_READ_BUFFER_BYTES {
-                                warn!("[P2P Wire Mesh] Read buffer overflow from {remote_addr}; disconnecting");
-                                self.mempool.lock().await.penalize_peer(&remote_addr.to_string(), 50);
+                                warn!("[P2P Wire Mesh] Read buffer overflow from {peer_label}; disconnecting");
+                                self.mempool.lock().await.penalize_peer(&peer_label, 50);
                                 break;
                             }
 
@@ -386,12 +549,12 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
                                 match WireFrame::decode_from_buffer(&read_acc) {
                                     Ok(Some((frame, consumed))) => {
                                         read_acc.drain(..consumed);
-                                        self.process_incoming_frame(frame, remote_addr, &mut stream).await;
+                                        self.process_incoming_frame(frame, conn_id, &peer_label, &direct_tx).await;
                                     }
                                     Ok(None) => break,
                                     Err(e) => {
-                                        warn!("[P2P Wire Mesh] Malformed frame from {remote_addr}: {e}");
-                                        self.mempool.lock().await.penalize_peer(&remote_addr.to_string(), 20);
+                                        warn!("[P2P Wire Mesh] Malformed frame from {peer_label}: {e}");
+                                        self.mempool.lock().await.penalize_peer(&peer_label, 20);
                                         stream_bad = true;
                                         break;
                                     }
@@ -402,7 +565,15 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
                             }
                         }
                         Err(e) => {
-                            debug!("[P2P Wire Mesh] Connection read error from {remote_addr}: {e}");
+                            debug!("[P2P Wire Mesh] Connection read error from {peer_label}: {e}");
+                            break;
+                        }
+                    }
+                }
+                Some(direct_frame) = direct_rx.recv() => {
+                    if let Ok(encoded) = direct_frame.encode() {
+                        if let Err(e) = stream.write_all(&encoded).await {
+                            debug!("[P2P Wire Mesh] Direct write error to {peer_label}: {e}");
                             break;
                         }
                     }
@@ -410,18 +581,18 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
                 bcast_msg = bcast_rx.recv() => {
                     match bcast_msg {
                         Ok(env) => {
-                            if env.origin == Some(remote_addr) {
+                            if env.origin == Some(conn_id) {
                                 continue;
                             }
                             if let Ok(encoded) = env.frame.encode() {
                                 if let Err(e) = stream.write_all(&encoded).await {
-                                    debug!("[P2P Wire Mesh] Write error to {remote_addr}: {e}");
+                                    debug!("[P2P Wire Mesh] Write error to {peer_label}: {e}");
                                     break;
                                 }
                             }
                         }
                         Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                            debug!("[P2P Wire Mesh] Broadcast receiver lagged by {skipped} frames for {remote_addr}");
+                            debug!("[P2P Wire Mesh] Broadcast receiver lagged by {skipped} frames for {peer_label}");
                         }
                         Err(broadcast::error::RecvError::Closed) => break,
                     }
@@ -429,10 +600,193 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
             }
         }
 
-        self.peers.write().await.remove(&remote_addr);
+        self.peers.write().await.remove(&conn_id);
     }
 
-    async fn send_tile_request(&self, stream: &mut TcpStream, chain_id: [u8; 32], from_index: u64) {
+    /// Serves an inbound Axum `/v1/p2p/ws` WebSocket peer over HTTP/TLS reverse proxies.
+    pub async fn serve_axum_ws(&self, mut socket: AxumWebSocket, peer_label: String) {
+        let conn_id = self.alloc_conn_id();
+        self.register_peer(conn_id, &peer_label, format!("ws-peer-{conn_id}"))
+            .await;
+
+        if let Ok(encoded) = self.build_ping_frame().encode() {
+            if socket.send(AxumWsMsg::Binary(encoded)).await.is_err() {
+                self.peers.write().await.remove(&conn_id);
+                return;
+            }
+        }
+
+        let (direct_tx, mut direct_rx) = mpsc::channel::<WireFrame>(128);
+        let mut bcast_rx = self.tx_broadcast.subscribe();
+        let mut keepalive = tokio::time::interval(Duration::from_secs(KEEPALIVE_INTERVAL_SECS));
+        keepalive.tick().await;
+
+        loop {
+            tokio::select! {
+                _ = self.shutdown_notify.notified() => break,
+                _ = keepalive.tick() => {
+                    if socket.send(AxumWsMsg::Ping(Vec::new())).await.is_err() {
+                        break;
+                    }
+                    if let Ok(encoded) = self.build_ping_frame().encode() {
+                        if socket.send(AxumWsMsg::Binary(encoded)).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                msg_res = socket.recv() => {
+                    match msg_res {
+                        Some(Ok(AxumWsMsg::Binary(bytes))) => {
+                            match WireFrame::decode(&bytes) {
+                                Ok(frame) => {
+                                    self.process_incoming_frame(frame, conn_id, &peer_label, &direct_tx).await;
+                                }
+                                Err(e) => {
+                                    warn!("[P2P WS] Malformed frame from {peer_label}: {e}");
+                                    self.mempool.lock().await.penalize_peer(&peer_label, 20);
+                                    break;
+                                }
+                            }
+                        }
+                        Some(Ok(AxumWsMsg::Ping(p))) => {
+                            if socket.send(AxumWsMsg::Pong(p)).await.is_err() {
+                                break;
+                            }
+                        }
+                        Some(Ok(AxumWsMsg::Close(_))) | None => break,
+                        Some(Err(e)) => {
+                            debug!("[P2P WS] Socket read error from {peer_label}: {e}");
+                            break;
+                        }
+                        Some(Ok(_)) => {}
+                    }
+                }
+                Some(direct_frame) = direct_rx.recv() => {
+                    if let Ok(encoded) = direct_frame.encode() {
+                        if socket.send(AxumWsMsg::Binary(encoded)).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                bcast_msg = bcast_rx.recv() => {
+                    match bcast_msg {
+                        Ok(env) => {
+                            if env.origin == Some(conn_id) {
+                                continue;
+                            }
+                            if let Ok(encoded) = env.frame.encode() {
+                                if socket.send(AxumWsMsg::Binary(encoded)).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            }
+        }
+
+        self.peers.write().await.remove(&conn_id);
+    }
+
+    async fn handle_tungstenite_ws_connection(
+        &self,
+        ws: WebSocketStream<MaybeTlsSocket>,
+        conn_id: u64,
+        peer_label: String,
+    ) {
+        self.register_peer(conn_id, &peer_label, format!("ws-peer-{conn_id}"))
+            .await;
+
+        let (mut ws_sink, mut ws_stream) = ws.split();
+        if let Ok(encoded) = self.build_ping_frame().encode() {
+            if ws_sink.send(TungWsMsg::Binary(encoded)).await.is_err() {
+                self.peers.write().await.remove(&conn_id);
+                return;
+            }
+        }
+
+        let (direct_tx, mut direct_rx) = mpsc::channel::<WireFrame>(128);
+        let mut bcast_rx = self.tx_broadcast.subscribe();
+        let mut keepalive = tokio::time::interval(Duration::from_secs(KEEPALIVE_INTERVAL_SECS));
+        keepalive.tick().await;
+
+        loop {
+            tokio::select! {
+                _ = self.shutdown_notify.notified() => break,
+                _ = keepalive.tick() => {
+                    if ws_sink.send(TungWsMsg::Ping(Vec::new())).await.is_err() {
+                        break;
+                    }
+                    if let Ok(encoded) = self.build_ping_frame().encode() {
+                        if ws_sink.send(TungWsMsg::Binary(encoded)).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                msg_res = ws_stream.next() => {
+                    match msg_res {
+                        Some(Ok(TungWsMsg::Binary(bytes))) => {
+                            match WireFrame::decode(&bytes) {
+                                Ok(frame) => {
+                                    self.process_incoming_frame(frame, conn_id, &peer_label, &direct_tx).await;
+                                }
+                                Err(e) => {
+                                    warn!("[P2P WS Client] Malformed frame from {peer_label}: {e}");
+                                    self.mempool.lock().await.penalize_peer(&peer_label, 20);
+                                    break;
+                                }
+                            }
+                        }
+                        Some(Ok(TungWsMsg::Ping(p))) => {
+                            if ws_sink.send(TungWsMsg::Pong(p)).await.is_err() {
+                                break;
+                            }
+                        }
+                        Some(Ok(TungWsMsg::Close(_))) | None => break,
+                        Some(Err(e)) => {
+                            debug!("[P2P WS Client] Read error from {peer_label}: {e}");
+                            break;
+                        }
+                        Some(Ok(_)) => {}
+                    }
+                }
+                Some(direct_frame) = direct_rx.recv() => {
+                    if let Ok(encoded) = direct_frame.encode() {
+                        if ws_sink.send(TungWsMsg::Binary(encoded)).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                bcast_msg = bcast_rx.recv() => {
+                    match bcast_msg {
+                        Ok(env) => {
+                            if env.origin == Some(conn_id) {
+                                continue;
+                            }
+                            if let Ok(encoded) = env.frame.encode() {
+                                if ws_sink.send(TungWsMsg::Binary(encoded)).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            }
+        }
+
+        self.peers.write().await.remove(&conn_id);
+    }
+
+    async fn queue_tile_request(
+        &self,
+        direct_tx: &mpsc::Sender<WireFrame>,
+        chain_id: [u8; 32],
+        from_index: u64,
+    ) {
         let req = TileRequestPayload {
             chain_id,
             from_index,
@@ -441,24 +795,23 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
         if let Ok(payload) = serde_json::to_vec(&req) {
             let frame =
                 WireFrame::new(MessageType::TileRequest, Self::current_unix_secs(), payload);
-            if let Ok(encoded) = frame.encode() {
-                let _ = stream.write_all(&encoded).await;
-            }
+            let _ = direct_tx.send(frame).await;
         }
     }
 
     async fn process_incoming_frame(
         &self,
         frame: WireFrame,
-        remote_addr: SocketAddr,
-        stream: &mut TcpStream,
+        conn_id: u64,
+        peer_label: &str,
+        direct_tx: &mpsc::Sender<WireFrame>,
     ) {
         match frame.msg_type {
             MessageType::PeerPing => {
                 if let Ok(ping) = serde_json::from_slice::<PeerPingPayload>(&frame.payload) {
                     {
                         let mut peers = self.peers.write().await;
-                        if let Some(peer_info) = peers.get_mut(&remote_addr) {
+                        if let Some(peer_info) = peers.get_mut(&conn_id) {
                             if !ping.node_id.is_empty() {
                                 peer_info.node_id = ping.node_id;
                             }
@@ -470,25 +823,24 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
                         let (local_chain, local_size) = self.local_chain_tip();
                         if ping.chain_id != local_chain {
                             warn!(
-                                "[P2P Sync] Peer {remote_addr} has mismatched chain_id {} != local {}",
+                                "[P2P Sync] Peer {peer_label} has mismatched chain_id {} != local {}",
                                 hex::encode(ping.chain_id),
                                 hex::encode(local_chain)
                             );
                         } else if ping.tree_size > local_size {
                             info!(
-                                "[P2P Sync] Peer {remote_addr} leads ({} > {local_size}); requesting tiles",
+                                "[P2P Sync] Peer {peer_label} leads ({} > {local_size}); requesting tiles",
                                 ping.tree_size
                             );
-                            self.send_tile_request(stream, local_chain, local_size)
+                            self.queue_tile_request(direct_tx, local_chain, local_size)
                                 .await;
                         }
                     }
                 } else {
-                    // Fallback plain UTF-8 ping payload
                     let remote_node_id = String::from_utf8_lossy(&frame.payload).to_string();
                     if !remote_node_id.is_empty() {
                         let mut peers = self.peers.write().await;
-                        if let Some(peer_info) = peers.get_mut(&remote_addr) {
+                        if let Some(peer_info) = peers.get_mut(&conn_id) {
                             peer_info.node_id = remote_node_id;
                         }
                     }
@@ -498,10 +850,9 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
                 if let Ok(tx) = serde_json::from_slice::<UcoTransaction>(&frame.payload) {
                     let submit_res = {
                         let mut mp = self.mempool.lock().await;
-                        let peer_id_str = remote_addr.to_string();
                         mp.submit_tx(
                             tx.clone(),
-                            &peer_id_str,
+                            peer_label,
                             0,
                             frame.timestamp,
                             self.store.as_ref(),
@@ -511,7 +862,7 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
                     match submit_res {
                         Ok(txid) => {
                             info!(
-                                "[P2P Mempool] Accepted transaction {} from {remote_addr}",
+                                "[P2P Mempool] Accepted transaction {} from {peer_label}",
                                 hex::encode(txid)
                             );
 
@@ -551,12 +902,11 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
                                     }
                                 }
                             } else {
-                                // Relay / non-sequencer peer forwards valid intent to other peers
-                                self.forward_except(remote_addr, frame);
+                                self.forward_except(conn_id, frame);
                             }
                         }
                         Err(e) => {
-                            warn!("[P2P Mempool] Rejected transaction from {remote_addr}: {e}");
+                            warn!("[P2P Mempool] Rejected transaction from {peer_label}: {e}");
                         }
                     }
                 }
@@ -574,18 +924,18 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
                             );
                         } else if ann.tree_size > local_size {
                             info!(
-                                "[P2P Checkpoint] Announcement height {} > local {}; requesting sync from {remote_addr}",
+                                "[P2P Checkpoint] Announcement height {} > local {}; requesting sync from {peer_label}",
                                 ann.tree_size, local_size
                             );
-                            self.send_tile_request(stream, local_chain, local_size)
+                            self.queue_tile_request(direct_tx, local_chain, local_size)
                                 .await;
                         }
                     } else {
-                        self.forward_except(remote_addr, frame);
+                        self.forward_except(conn_id, frame);
                     }
                 } else {
-                    info!("[P2P Checkpoint] Received checkpoint announcement from {remote_addr}");
-                    self.forward_except(remote_addr, frame);
+                    info!("[P2P Checkpoint] Received checkpoint announcement from {peer_label}");
+                    self.forward_except(conn_id, frame);
                 }
             }
             MessageType::TileRequest => {
@@ -609,7 +959,6 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
                 let max_count = req.max_count.clamp(1, 32);
                 let target_end = (req.from_index.saturating_add(max_count)).min(local_tip);
 
-                // Pick the highest checkpointed index inside (req.from_index..=target_end] bounded by size
                 let mut collected = Vec::new();
                 let mut approx_bytes = 0usize;
                 let mut best_end: Option<(u64, usize, CheckpointHeaderV2, Signature)> = None;
@@ -651,9 +1000,7 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
                             Self::current_unix_secs(),
                             payload,
                         );
-                        if let Ok(encoded) = resp_frame.encode() {
-                            let _ = stream.write_all(&encoded).await;
-                        }
+                        let _ = direct_tx.send(resp_frame).await;
                     }
                 }
             }
@@ -691,7 +1038,6 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
                                 new_local_size
                             );
 
-                            // Forward verified checkpoint announcement to remaining peers (relay/gossip)
                             if let Ok(ann_payload) =
                                 serde_json::to_vec(&CheckpointAnnouncementPayload {
                                     chain_id: resp.chain_id,
@@ -704,21 +1050,18 @@ impl<S: UcoStoreRead + Send + Sync + 'static> P2pMesh<S> {
                                     Self::current_unix_secs(),
                                     ann_payload,
                                 );
-                                self.forward_except(remote_addr, ann_frame);
+                                self.forward_except(conn_id, ann_frame);
                             }
                         }
 
                         if new_local_size < resp.peer_tip_size {
-                            self.send_tile_request(stream, resp.chain_id, new_local_size)
+                            self.queue_tile_request(direct_tx, resp.chain_id, new_local_size)
                                 .await;
                         }
                     }
                     Err(e) => {
-                        warn!("[P2P Sync] Rejected TileResponse from {remote_addr}: {e}");
-                        self.mempool
-                            .lock()
-                            .await
-                            .penalize_peer(&remote_addr.to_string(), 50);
+                        warn!("[P2P Sync] Rejected TileResponse from {peer_label}: {e}");
+                        self.mempool.lock().await.penalize_peer(peer_label, 50);
                     }
                 }
             }
@@ -747,7 +1090,7 @@ mod tests {
         let mempool = Arc::new(Mutex::new(Mempool::new(0)));
 
         let cfg = P2pConfig {
-            listen_addr: SocketAddr::from(([127, 0, 0, 1], 0)), // OS assigns ephemeral port
+            listen_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
             node_id: "test-node-1".to_string(),
             bootstrap_peers: Vec::new(),
             enable_relay: true,
@@ -758,7 +1101,6 @@ mod tests {
         assert!(mesh.is_relay_enabled());
         assert_eq!(mesh.peer_count().await, 0);
 
-        // Test broadcasting without connected peers returns 0
         let frame = WireFrame::new(MessageType::PeerPing, 100, b"ping".to_vec());
         let res = mesh.broadcast(frame);
         assert!(res.is_ok());

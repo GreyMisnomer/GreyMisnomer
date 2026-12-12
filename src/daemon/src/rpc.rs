@@ -168,12 +168,36 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/mempool", get(get_mempool))
         .route("/v1/tx/submit", post(submit_tx))
         .route("/v1/events/subscribe", get(subscribe_events))
+        .route("/v1/p2p/ws", get(p2p_ws_from_app))
         .layer(cors)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
         ))
         .with_state(state)
+}
+
+/// Dedicated P2P-only WebSocket router (exposes `/v1/p2p/ws` without RPC endpoints).
+/// Safe to expose via TLS reverse proxies (`cloudflared`, `nginx`, `caddy`) on Port 443.
+pub fn build_p2p_ws_router(mesh: Arc<crate::p2p::P2pMesh<ChainStorage>>) -> Router {
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods(Any)
+        .allow_headers(Any);
+
+    Router::new()
+        .route("/v1/p2p/ws", get(p2p_ws_dedicated))
+        .layer(cors)
+        .with_state(mesh)
+}
+
+pub async fn start_p2p_ws_server(
+    mesh: Arc<crate::p2p::P2pMesh<ChainStorage>>,
+    listener: tokio::net::TcpListener,
+) -> std::io::Result<()> {
+    let addr = listener.local_addr()?;
+    info!("greymisnomerd P2P-only WebSocket server listening on ws://{addr}/v1/p2p/ws");
+    axum::serve(listener, build_p2p_ws_router(mesh)).await
 }
 
 // ---------------------------------------------------------------------------
@@ -186,6 +210,9 @@ async fn auth_middleware(
     request: axum::extract::Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
+    if request.uri().path() == "/v1/p2p/ws" {
+        return Ok(next.run(request).await);
+    }
     if let Some(expected_token) = &state.cookie_token {
         let auth_header = headers.get("Authorization").and_then(|h| h.to_str().ok());
 
@@ -572,6 +599,44 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
             break;
         }
     }
+}
+
+fn ws_peer_label(headers: &HeaderMap) -> String {
+    headers
+        .get("cf-connecting-ip")
+        .or_else(|| headers.get("x-forwarded-for"))
+        .and_then(|v| v.to_str().ok())
+        .map(|s| format!("ws:{}", s.split(',').next().unwrap_or(s).trim()))
+        .unwrap_or_else(|| "ws-inbound".to_string())
+}
+
+async fn p2p_ws_from_app(
+    ws: WebSocketUpgrade,
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Response {
+    let Some(mesh) = state.p2p_mesh else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "P2P mesh disabled on this daemon",
+        )
+            .into_response();
+    };
+    let label = ws_peer_label(&headers);
+    ws.on_upgrade(move |socket| async move {
+        mesh.serve_axum_ws(socket, label).await;
+    })
+}
+
+async fn p2p_ws_dedicated(
+    ws: WebSocketUpgrade,
+    headers: HeaderMap,
+    State(mesh): State<Arc<crate::p2p::P2pMesh<ChainStorage>>>,
+) -> Response {
+    let label = ws_peer_label(&headers);
+    ws.on_upgrade(move |socket| async move {
+        mesh.serve_axum_ws(socket, label).await;
+    })
 }
 
 fn internal_error(e: impl std::fmt::Display) -> (StatusCode, String) {
