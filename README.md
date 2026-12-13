@@ -28,21 +28,22 @@ Simply visit **[https://greymisnomer.github.io/GreyMisnomer/](https://greymisnom
 Your browser downloads `events.jsonl`, runs the WebAssembly state machine, and verifies all cryptographic signatures, Merkle inclusion proofs, and protocol invariants locally in milliseconds.
 
 ### Option 2: Pre-Built Binary One-Liner (No Rust or Compiler Needed)
-Download the standalone native binary and verify the ledger:
+Download the standalone native bundle (`greymisnomerd` + `grey-misnomer-cli`) and verify the ledger:
 
 ```bash
 # Linux (x86_64)
-curl -sL https://github.com/GreyMisnomer/GreyMisnomer/releases/latest/download/grey-misnomer-cli-x86_64-unknown-linux-gnu.tar.gz | tar xz
-./grey-misnomer-cli replay events.jsonl
+curl -sL https://github.com/GreyMisnomer/GreyMisnomer/releases/latest/download/grey-misnomer-x86_64-unknown-linux-gnu.tar.gz | tar xz
+./grey-misnomer-x86_64-unknown-linux-gnu/grey-misnomer-cli replay events.jsonl
 
 # macOS (Apple Silicon M1/M2/M3/M4)
-curl -sL https://github.com/GreyMisnomer/GreyMisnomer/releases/latest/download/grey-misnomer-cli-aarch64-apple-darwin.tar.gz | tar xz
-./grey-misnomer-cli replay events.jsonl
+curl -sL https://github.com/GreyMisnomer/GreyMisnomer/releases/latest/download/grey-misnomer-aarch64-apple-darwin.tar.gz | tar xz
+./grey-misnomer-aarch64-apple-darwin/grey-misnomer-cli replay events.jsonl
 
 # macOS (Intel)
-curl -sL https://github.com/GreyMisnomer/GreyMisnomer/releases/latest/download/grey-misnomer-cli-x86_64-apple-darwin.tar.gz | tar xz
-./grey-misnomer-cli replay events.jsonl
+curl -sL https://github.com/GreyMisnomer/GreyMisnomer/releases/latest/download/grey-misnomer-x86_64-apple-darwin.tar.gz | tar xz
+./grey-misnomer-x86_64-apple-darwin/grey-misnomer-cli replay events.jsonl
 ```
+*(Windows `x86_64-pc-windows-msvc` `.zip` archives with `greymisnomerd.exe` + `grey-misnomer-cli.exe` are also attached to each GitHub Release.)*
 > See **[docs/VERIFY.md](docs/VERIFY.md)** to verify release SHA-256 checksums and GPG signatures.
 
 ### Option 3: Build & Verify from Source (Terminal)
@@ -293,8 +294,10 @@ All protocol behavior is specified through RFCs before implementation:
 | [RFC-005](docs/rfc/rfc-005.md) | Cryptographic Identity & Signed Events Specification | ✅ Implemented (Stage 1.5) |
 | [RFC-006](docs/rfc/rfc-006.md) | Sovereign Distributed Ledger & Multi-Mirror Publishing | ✅ Implemented (Stage 2–3) |
 | [RFC-007](docs/rfc/rfc-007.md) | **v1.3 Hardening, Hybrid UCO, RFC 9162 Tiles, C2SP Witnesses, redb Daemon & Tauri Desktop** | ✅ Implemented (Stage 4) |
-| [RFC-008](docs/rfc/rfc-008.md) | **P2P Wire Protocol (Port 9483), Framed Genesis Sync, Coinless Anti-Spam & Multi-Mirror MRV Pinning** | ✅ Implemented (Stage 4.5 + 4.6) |
-| [RFC-GM-002](docs/SOVEREIGN_PROTOCOL_EVOLUTION.md) | **v2.0 Sovereign Protocol Blueprint (`greymisnomerd`, Ports `9482`/`9483`)** | 📋 Blueprint (Stages 3.5–6) |
+| [RFC-008](docs/rfc/rfc-008.md) | **P2P Wire Protocol (Port 9483), Framed Sync, Port-443 WSS & Tor SOCKS5** | ✅ Implemented (Stage 4.5–4.7; §11 Planned Stage 4.8) |
+| [RFC-009](docs/rfc/rfc-009.md) | **v2 Browser & Desktop Client, WASM UCO Signer & $O(\log N)$ 3-Root SPV Explorer** | 📋 Draft (Stage 4.9 — Option A) |
+| [RFC-010](docs/rfc/rfc-010.md) | **Native `UniFFI` Mobile SPV SDK, Offline QR Verification & Tier-2 CCTS Bridge** | 📋 Draft (Stage 6 — Option C) |
+| [RFC-GM-002](docs/SOVEREIGN_PROTOCOL_EVOLUTION.md) | **v2.0 Sovereign Protocol Blueprint (`greymisnomerd`, Ports `9482`/`9483`/`9484`)** | 📋 Blueprint (Stages 3.5–6) |
 
 > New features require an accepted RFC before code is written. See the [RFC template](docs/rfc/rfc-template.md) to propose a new specification (`RFC-008+`).
 
