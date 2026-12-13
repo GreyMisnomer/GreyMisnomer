@@ -52,3 +52,8 @@ artifacts_screenshots/
 
 # Logs
 *.log
+
+# Local daemon runtime state directories
+.greymisnomer/
+alice_data/
+bob_data/

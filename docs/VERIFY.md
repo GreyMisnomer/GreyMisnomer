@@ -2,7 +2,7 @@
 
 > **"Verify, don't trust."** — GreyMisnomer Security Standard
 
-Every official release of `grey-misnomer-cli` is published with cryptographic checksums (`SHA256SUMS.txt`) and signed with the project release GPG key, adhering to the security distribution model established by Bitcoin Core.
+Every official release of `grey-misnomer` (`greymisnomerd` + `grey-misnomer-cli`) is published with cryptographic checksums (`SHA256SUMS.txt`) and signed with the project release GPG key, adhering to the security distribution model established by Bitcoin Core.
 
 ---
 
@@ -13,7 +13,7 @@ After downloading the release archive for your platform from [GitHub Releases](h
 ### Linux
 ```bash
 # Compute archive SHA-256
-sha256sum grey-misnomer-cli-x86_64-unknown-linux-gnu.tar.gz
+sha256sum grey-misnomer-x86_64-unknown-linux-gnu.tar.gz
 
 # Or verify against SHA256SUMS.txt
 sha256sum --ignore-missing -c SHA256SUMS.txt
@@ -22,7 +22,7 @@ sha256sum --ignore-missing -c SHA256SUMS.txt
 ### macOS
 ```bash
 # Compute archive SHA-256
-shasum -a 256 grey-misnomer-cli-aarch64-apple-darwin.tar.gz
+shasum -a 256 grey-misnomer-aarch64-apple-darwin.tar.gz
 
 # Or verify against SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt
@@ -30,7 +30,7 @@ shasum -a 256 -c SHA256SUMS.txt
 
 ### Windows (PowerShell)
 ```powershell
-Get-FileHash grey-misnomer-cli-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+Get-FileHash grey-misnomer-x86_64-pc-windows-msvc.zip -Algorithm SHA256
 ```
 
 ---
