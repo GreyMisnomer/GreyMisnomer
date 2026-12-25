@@ -1918,6 +1918,177 @@ pub fn verify_c2sp_cosig_wasm(
     serde_json::to_string(&out).map_err(js_err)
 }
 
+const MAX_QR_BUNDLE_BYTES: usize = 2048;
+const MAX_QR_COSIGS: usize = 5;
+
+#[derive(Deserialize)]
+struct QrPooBundleWasm {
+    v: u16,
+    chain_id: String,
+    height: String,
+    header_v2_hex: String,
+    sequencer_sig_hex: String,
+    c2sp_cosigs: Vec<String>,
+    poo_spv_proof: grey_misnomer_core::spv::PooRetirementSpvProof,
+    #[serde(default)]
+    ots_hex: Option<String>,
+}
+
+fn verify_qr_poo_bundle_inner(
+    bundle_json: &str,
+    pinned_sequencer_pub_hex: &str,
+    pinned_witness_pubkeys_json: &str,
+    quorum_k: usize,
+) -> Result<String, String> {
+    use grey_misnomer_core::auth::Signature;
+    use grey_misnomer_core::header::CheckpointHeaderV2;
+    use grey_misnomer_core::ots::verify_ots_bytes;
+    use grey_misnomer_core::witness::{
+        build_cosignature_preimage, compute_key_id, verify_witness_quorum, Cosignature,
+    };
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let payload_bytes = bundle_json.len();
+    if payload_bytes > MAX_QR_BUNDLE_BYTES {
+        return Err(format!(
+            "QR bundle is {payload_bytes} bytes (limit {MAX_QR_BUNDLE_BYTES} bytes)"
+        ));
+    }
+
+    let bundle: QrPooBundleWasm =
+        serde_json::from_str(bundle_json).map_err(|e| format!("Invalid QR PoO JSON: {e}"))?;
+    if bundle.v != 2 {
+        return Err(format!(
+            "Unsupported QR PoO version {} (expected 2)",
+            bundle.v
+        ));
+    }
+    if bundle.c2sp_cosigs.len() > MAX_QR_COSIGS {
+        return Err(format!(
+            "QR bundle carries {} cosigs (limit {MAX_QR_COSIGS})",
+            bundle.c2sp_cosigs.len()
+        ));
+    }
+
+    let header_bytes = hex::decode(bundle.header_v2_hex.trim())
+        .map_err(|e| format!("Invalid header_v2_hex: {e}"))?;
+    let header_arr: &[u8; CheckpointHeaderV2::BYTE_SIZE] = header_bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| "header_v2_hex must decode to exactly 178 bytes".to_string())?;
+    let header = CheckpointHeaderV2::from_canonical_bytes(header_arr).map_err(|e| e.to_string())?;
+
+    let seq_pub = PubKey::from_hex(pinned_sequencer_pub_hex.trim()).map_err(|e| e.to_string())?;
+    let mut sig_bytes = [0u8; 64];
+    hex::decode_to_slice(bundle.sequencer_sig_hex.trim(), &mut sig_bytes)
+        .map_err(|e| format!("Invalid sequencer_sig_hex: {e}"))?;
+    let seq_sig = Signature::from_bytes(sig_bytes);
+    header
+        .verify_sequencer_sig(&seq_pub, &seq_sig)
+        .map_err(|e| format!("Sequencer signature failed: {e}"))?;
+
+    let header_chain_id = hex::encode(header.chain_id);
+    if bundle.chain_id.trim().to_ascii_lowercase() != header_chain_id {
+        return Err("QR bundle chain_id does not match CheckpointHeaderV2".to_string());
+    }
+    if bundle.height.trim() != header.tree_size.to_string() {
+        return Err("QR bundle height does not match CheckpointHeaderV2 tree_size".to_string());
+    }
+
+    let note = format!(
+        "greymisnomer/v2\n{}\n{}\n{}\n",
+        header.tree_size,
+        hex::encode(header.events_root),
+        hex::encode(header.to_canonical_bytes())
+    );
+
+    let mut cosigs = Vec::with_capacity(bundle.c2sp_cosigs.len());
+    for line in &bundle.c2sp_cosigs {
+        if let Ok(c) = Cosignature::parse_note_line(line) {
+            cosigs.push(c);
+        }
+    }
+
+    let raw_wits: BTreeMap<String, String> = serde_json::from_str(pinned_witness_pubkeys_json)
+        .map_err(|e| format!("Invalid pinned_witness_pubkeys_json: {e}"))?;
+    let mut witness_keys = BTreeMap::new();
+    for (name, hex_pk) in raw_wits {
+        witness_keys.insert(
+            name,
+            PubKey::from_hex(hex_pk.trim()).map_err(|e| e.to_string())?,
+        );
+    }
+
+    let mut valid_names = BTreeSet::new();
+    for c in &cosigs {
+        if let Some(pk) = witness_keys.get(&c.witness_name) {
+            if c.key_id == compute_key_id(pk) {
+                let preimage = build_cosignature_preimage(&note, c.timestamp);
+                if pk.verify_strict(&preimage, &c.signature).is_ok() {
+                    valid_names.insert(c.witness_name.clone());
+                }
+            }
+        }
+    }
+    verify_witness_quorum(&note, &cosigs, &witness_keys, quorum_k)
+        .map_err(|e| format!("Witness quorum failed: {e}"))?;
+
+    if !bundle.poo_spv_proof.verify(&header.poo_archive_root) {
+        return Err("PoO retirement SPV proof does not match poo_archive_root".to_string());
+    }
+
+    let ots_report = if let Some(ref ots_h) = bundle.ots_hex {
+        let ots_bytes = hex::decode(ots_h.trim()).map_err(|e| format!("Invalid ots_hex: {e}"))?;
+        let rep = verify_ots_bytes(&ots_bytes, note.as_bytes())
+            .map_err(|e| format!("OTS verification failed: {e}"))?;
+        Some(serde_json::json!({
+            "digest_matches": rep.digest_matches,
+            "attested_sha256": rep.attested_sha256,
+            "actual_sha256": rep.actual_sha256,
+            "bitcoin_blocks": rep.bitcoin_blocks.into_iter().map(|b| b.to_string()).collect::<Vec<_>>(),
+        }))
+    } else {
+        None
+    };
+
+    let out = serde_json::json!({
+        "valid": true,
+        "payload_bytes": payload_bytes,
+        "chain_id": header_chain_id,
+        "tree_size": header.tree_size.to_string(),
+        "verified_witnesses": valid_names.len(),
+        "threshold": quorum_k,
+        "consumed_outpoint": bundle.poo_spv_proof.poo.consumed_outpoint.to_string(),
+        "project_id": bundle.poo_spv_proof.poo.project_id,
+        "vintage_year": bundle.poo_spv_proof.poo.vintage_year,
+        "beneficiary": bundle.poo_spv_proof.poo.beneficiary,
+        "claim_type": bundle.poo_spv_proof.poo.claim_type.to_string(),
+        "micro_units": bundle.poo_spv_proof.poo.micro_units.to_string(),
+        "start_micro_unit": bundle.poo_spv_proof.poo.start_micro_unit.to_string(),
+        "end_micro_unit": bundle.poo_spv_proof.poo.end_micro_unit.to_string(),
+        "ots_report": ots_report,
+    });
+    serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
+/// Verifies a compact `<2 KB` RFC-010 §3.2 QR PoO certificate bundle in browser WebAssembly,
+/// matching `grey-misnomer-mobile-ffi::verify_qr_poo_bundle`.
+#[wasm_bindgen]
+pub fn verify_qr_poo_bundle_wasm(
+    bundle_json: &str,
+    pinned_sequencer_pub_hex: &str,
+    pinned_witness_pubkeys_json: &str,
+    quorum_k: usize,
+) -> Result<String, JsValue> {
+    verify_qr_poo_bundle_inner(
+        bundle_json,
+        pinned_sequencer_pub_hex,
+        pinned_witness_pubkeys_json,
+        quorum_k,
+    )
+    .map_err(js_err)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2256,5 +2427,51 @@ mod tests {
         .unwrap();
         assert_eq!(w_fail["valid"], false);
         assert_eq!(w_fail["verified_count"], 1);
+
+        // 6. Verify compact <2 KB RFC-010 QR PoO bundle parity in WASM
+        let qr_bundle = serde_json::json!({
+            "v": 2,
+            "chain_id": hex::encode(chain_id),
+            "height": "3",
+            "header_v2_hex": hex::encode(header.to_canonical_bytes()),
+            "sequencer_sig_hex": seq_sig.to_hex(),
+            "c2sp_cosigs": [c1.to_note_line(), c2.to_note_line()],
+            "poo_spv_proof": poo_proof,
+        });
+        let qr_json = qr_bundle.to_string();
+        assert!(qr_json.len() <= MAX_QR_BUNDLE_BYTES);
+
+        let qr_ok: serde_json::Value = serde_json::from_str(
+            &verify_qr_poo_bundle_inner(
+                &qr_json,
+                &seq_kp.pubkey().to_hex(),
+                &serde_json::to_string(&wmap).unwrap(),
+                2,
+            )
+            .expect("qr bundle verifies in wasm"),
+        )
+        .unwrap();
+        assert_eq!(qr_ok["valid"], true);
+        assert_eq!(qr_ok["verified_witnesses"], 2);
+        assert_eq!(qr_ok["micro_units"], "1500000");
+
+        // Oversized QR bundle (> 2 KB) must be rejected cleanly
+        let oversized = "x".repeat(MAX_QR_BUNDLE_BYTES + 1);
+        assert!(verify_qr_poo_bundle_inner(
+            &oversized,
+            &seq_kp.pubkey().to_hex(),
+            &serde_json::to_string(&wmap).unwrap(),
+            2
+        )
+        .is_err());
+
+        // Wrong pinned sequencer pubkey must fail
+        assert!(verify_qr_poo_bundle_inner(
+            &qr_json,
+            &alice_kp.pubkey().to_hex(),
+            &serde_json::to_string(&wmap).unwrap(),
+            2
+        )
+        .is_err());
     }
 }

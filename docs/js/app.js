@@ -18,7 +18,8 @@
       verify_checkpoint_header_v2_wasm,
       verify_uco_unspent_spv_wasm,
       verify_poo_spv_wasm,
-      verify_c2sp_cosig_wasm
+      verify_c2sp_cosig_wasm,
+      verify_qr_poo_bundle_wasm
     } from '../pkg/grey_misnomer_wasm.js';
 
     import {
@@ -212,6 +213,11 @@
           const otsArr = payload.otsBytes instanceof Uint8Array ? payload.otsBytes : new Uint8Array(payload.otsBytes);
           const targetArr = payload.targetBytes instanceof Uint8Array ? payload.targetBytes : new TextEncoder().encode(payload.targetBytes);
           return JSON.parse(verify_ots_wasm(otsArr, targetArr));
+        }
+        case 'VERIFY_QR_POO_BUNDLE': {
+          const bStr = typeof payload.bundleJson === 'string' ? payload.bundleJson : JSON.stringify(payload.bundleJson);
+          const witStr = typeof payload.witnessPubkeys === 'string' ? payload.witnessPubkeys : JSON.stringify(payload.witnessPubkeys);
+          return JSON.parse(verify_qr_poo_bundle_wasm(bStr, payload.sequencerPubkeyHex, witStr, Number(payload.quorumK || 1)));
         }
         default:
           throw new Error(`Unsupported fallback action: ${action}`);
@@ -4343,6 +4349,34 @@
       }
     }
 
+    async function verifyQrPooFromUi() {
+      const bundleJson = (document.getElementById('daemonSpvQrBundleInput')?.value || '').trim();
+      const sequencerPubkeyHex = (document.getElementById('daemonSpvSeqPubInput')?.value || '').trim();
+      const witnessPubkeys = (document.getElementById('daemonSpvWitnessKeysInput')?.value || '').trim();
+      const quorumK = Number(document.getElementById('daemonSpvQuorumKInput')?.value || 1);
+      try {
+        const res = await runInWorker('VERIFY_QR_POO_BUNDLE', {
+          bundleJson,
+          sequencerPubkeyHex,
+          witnessPubkeys,
+          quorumK,
+        });
+        appendSpvCard('RFC-010 QR PoO Bundle Verification', Boolean(res.valid), [
+          `payload: ${res.payload_bytes} bytes (budget <= 2048 bytes)`,
+          `tree_size: ${res.tree_size} | witnesses: ${res.verified_witnesses} / threshold: ${res.threshold}`,
+          `consumed: ${res.consumed_outpoint}`,
+          `project: ${res.project_id} (${res.vintage_year})`,
+          `amount: ${formatMicroUnitsToCredits(res.micro_units)} tCO2e [${res.start_micro_unit}, ${res.end_micro_unit})`,
+          `beneficiary: ${res.beneficiary} (${res.claim_type})`,
+          ...(res.ots_report ? [`ots_matches: ${res.ots_report.digest_matches} (blocks: ${(res.ots_report.bitcoin_blocks || []).join(', ') || 'pending'})`] : []),
+        ]);
+        return res;
+      } catch (err) {
+        appendSpvCard('RFC-010 QR PoO Bundle Verification', false, [err.message || String(err)]);
+        return null;
+      }
+    }
+
     async function verifyDaemonSpvOutpoint(outpoint) {
       switchDaemonTab('spv');
       try {
@@ -4399,3 +4433,4 @@
     window.verifyCheckpointV2FromUi = verifyCheckpointV2FromUi;
     window.verifySpvProofFromUi = verifySpvProofFromUi;
     window.verifyC2spFromUi = verifyC2spFromUi;
+    window.verifyQrPooFromUi = verifyQrPooFromUi;

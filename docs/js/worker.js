@@ -19,7 +19,8 @@ import init, {
   verify_uco_unspent_spv_wasm,
   verify_poo_spv_wasm,
   verify_c2sp_cosig_wasm,
-  verify_ots_wasm
+  verify_ots_wasm,
+  verify_qr_poo_bundle_wasm
 } from '../pkg/grey_misnomer_wasm.js';
 
 let wasmReady = false;
@@ -173,6 +174,18 @@ self.onmessage = async function(e) {
         const otsArr = otsBytes instanceof Uint8Array ? otsBytes : new Uint8Array(otsBytes);
         const targetArr = targetBytes instanceof Uint8Array ? targetBytes : new TextEncoder().encode(targetBytes);
         const raw = verify_ots_wasm(otsArr, targetArr);
+        self.postMessage({ id, type: 'SUCCESS', data: JSON.parse(raw) });
+        break;
+      }
+
+      case 'VERIFY_QR_POO_BUNDLE': {
+        const { bundleJson, sequencerPubkeyHex, witnessPubkeys, quorumK } = payload || {};
+        if (!bundleJson || !sequencerPubkeyHex || !witnessPubkeys) {
+          throw new Error('VERIFY_QR_POO_BUNDLE requires bundleJson, sequencerPubkeyHex, and witnessPubkeys');
+        }
+        const bStr = typeof bundleJson === 'string' ? bundleJson : JSON.stringify(bundleJson);
+        const witStr = typeof witnessPubkeys === 'string' ? witnessPubkeys : JSON.stringify(witnessPubkeys);
+        const raw = verify_qr_poo_bundle_wasm(bStr, sequencerPubkeyHex, witStr, Number(quorumK || 1));
         self.postMessage({ id, type: 'SUCCESS', data: JSON.parse(raw) });
         break;
       }

@@ -309,5 +309,13 @@ test.describe('RFC-009 (Stage 4.9) Sovereign Node v2 Workbench & SPV Explorer', 
     await expect(page.locator('#daemonSpvResultContainer')).toContainText('PASS — CheckpointHeaderV2 Structure (Sig Unchecked)');
     await expect(page.locator('#daemonSpvResultContainer')).toContainText('tree_size: 7 (178 bytes)');
     await expect(page.locator('#daemonSpvExpectedRootInput')).toHaveValue('cc'.repeat(32));
+
+    // Reject oversized (>2 KB) RFC-010 QR PoO bundle cleanly in Worker WASM
+    await page.fill('#daemonSpvSeqPubInput', '11'.repeat(32));
+    await page.fill('#daemonSpvWitnessKeysInput', JSON.stringify({ w1: '22'.repeat(32) }));
+    await page.fill('#daemonSpvQrBundleInput', 'x'.repeat(2049));
+    await page.click('#btnVerifyQrPooBundle');
+    await expect(page.locator('#daemonSpvResultContainer')).toContainText('FAIL — RFC-010 QR PoO Bundle Verification');
+    await expect(page.locator('#daemonSpvResultContainer')).toContainText('limit 2048 bytes');
   });
 });

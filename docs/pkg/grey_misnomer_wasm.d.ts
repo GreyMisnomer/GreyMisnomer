@@ -160,6 +160,12 @@ export function verify_ots_wasm(ots_bytes: Uint8Array, target_bytes: Uint8Array)
 export function verify_poo_spv_wasm(proof_json: string, expected_poo_archive_root_hex: string): string;
 
 /**
+ * Verifies a compact `<2 KB` RFC-010 §3.2 QR PoO certificate bundle in browser WebAssembly,
+ * matching `grey-misnomer-mobile-ffi::verify_qr_poo_bundle`.
+ */
+export function verify_qr_poo_bundle_wasm(bundle_json: string, pinned_sequencer_pub_hex: string, pinned_witness_pubkeys_json: string, quorum_k: number): string;
+
+/**
  * Verifies an O(log M) `UcoUnspentSpvProof` against `expected_uco_state_root_hex`.
  */
 export function verify_uco_unspent_spv_wasm(proof_json: string, expected_uco_state_root_hex: string): string;
@@ -187,6 +193,7 @@ export interface InitOutput {
     readonly verify_inclusion: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly verify_ots_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly verify_poo_spv_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly verify_qr_poo_bundle_wasm: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly verify_uco_unspent_spv_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly wasmregistry_authority: (a: number) => [number, number];
     readonly wasmregistry_batch_state: (a: number, b: number, c: number) => [number, number, number, number];

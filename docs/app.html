@@ -1193,6 +1193,16 @@
             <button class="btn btn-secondary btn-xs" id="btnVerifyC2spQuorum" onclick="verifyC2spFromUi()">🔏 Verify C2SP Quorum</button>
           </div>
 
+          <div style="display:flex; flex-direction:column; gap:0.4rem; border-top:1px solid var(--border); padding-top:0.65rem;">
+            <label style="display:flex; flex-direction:column; gap:0.2rem; font-size:0.74rem; color:var(--muted);">
+              RFC-010 Compact &lt;2 KB QR PoO Certificate Bundle (uses Pinned Sequencer PubKey, Witnesses &amp; Quorum above)
+              <textarea id="daemonSpvQrBundleInput" rows="3" placeholder='{"v":2,"chain_id":"...","height":"...","header_v2_hex":"...","sequencer_sig_hex":"...","c2sp_cosigs":[],"poo_spv_proof":{...}}' style="background:rgba(0,0,0,0.35); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.45rem; font-family:var(--mono); font-size:0.72rem;"></textarea>
+            </label>
+            <div>
+              <button class="btn btn-primary btn-xs" id="btnVerifyQrPooBundle" onclick="verifyQrPooFromUi()">📱 Verify &lt;2 KB QR PoO Bundle (Mobile Parity)</button>
+            </div>
+          </div>
+
           <div id="daemonSpvResultContainer" style="display:flex; flex-direction:column; gap:0.45rem;"></div>
         </div>
 

@@ -20,6 +20,7 @@ export const verify_checkpoint_header_v2_wasm: (a: number, b: number, c: number,
 export const verify_inclusion: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
 export const verify_ots_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const verify_poo_spv_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+export const verify_qr_poo_bundle_wasm: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
 export const verify_uco_unspent_spv_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const wasmregistry_authority: (a: number) => [number, number];
 export const wasmregistry_batch_state: (a: number, b: number, c: number) => [number, number, number, number];

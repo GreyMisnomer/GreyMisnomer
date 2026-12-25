@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.0.0-alpha] - 2026-12-25
+
+### Milestone: Sovereign Daemon, Hybrid UCO Ledger, Firewall-Proof P2P, Live v2 Workbench & Mobile SPV SDK Core (`RFC-007`–`RFC-010`)
+
+This pre-release completes GreyMisnomer's v2.0 zero-coin architecture (`$0` FOSS stack), moving from a v1.x static `events.jsonl` transparency log to a linear-time Hybrid UCO ledger (`22,622 tx/s` measured on Apple Silicon), `redb` ACID daemon (`greymisnomerd` on unclaimed ports `:9482`/`:9483`/`:9484`), C2SP witness cosignatures, firewall-proof P2P (`wss://` Port `443`, Tor v3 `.onion`, dual-stack IPv6), atomic static RFC 9162 mirrors, a zero-XSS live browser/desktop v2 workbench, and the `grey-misnomer-mobile-ffi` SDK (`UniFFI` UDL + `<2 KB` QR PoO verification).
+
+### Added
+- **Hybrid UCO Core, 3-Root Headers & Linear Scaling (`RFC-007`, `src/core/`):**
+  - Explicit half-open serial interval `[start_micro_unit, end_micro_unit)` UCO outputs (`MICRO_UNITS_PER_CREDIT = 1_000_000`, `MAX_UCO_MICRO_UNITS = 9_000_000_000_000_000`, `MAX_TX_OUTPUTS = 16`).
+  - Compact 178-byte `CheckpointHeaderV2` committing `events_root`, `uco_state_root`, and `poo_archive_root`, plus $O(\log N)$ `UcoUnspentSpvProof` and `PooRetirementSpvProof`.
+  - Pure `apply_uco()` engine delivering **100,002 real Ed25519-signed transitions in `4.420s` (`22,622 tx/s`)** with **`2.2 µs`** UCO SPV and **`2.4 µs`** PoO SPV verification (`src/core/examples/scale_100k.rs`).
+- **Autonomous Daemon, Witness & Firewall-Proof P2P (`RFC-008 §1–11`, `src/daemon/`, `src/witness/`):**
+  - Embedded `redb` chainstate, portable CSPRNG `genesis_v2.json`, buffered 20-byte framed `GM2P` wire sync, Port-443 `ws://`/`wss://` (`/v1/p2p/ws`, `--p2p-ws-port`), pure-Tokio Tor SOCKS5 (`--socks5`, `--onion-only`), dual-stack IPv6 `[::]:9483`, and Tor v3 `--onion-service` hostname logger (`src/daemon/src/onion.rs`).
+  - Periodic atomic static tile & checkpoint auto-exporter (`--export-tiles-dir`, `--export-interval-secs`) writing immutable `tile/`, `checkpoints/<N>.json`, `checkpoint`, verified `checkpoint.ots`, and `manifest.json` (`src/daemon/src/tile_export.rs`).
+  - Default `INFO` tracing logs when `RUST_LOG` is unset, plus live Mac Hotspot ↔ Office Windows Port-443 convergence drill (`docs/P2P_ALICE_BOB_GUIDE.md`).
+- **v2 Browser & Tauri Desktop Sovereign Workbench (`RFC-009`, `src/wasm/`, `docs/`, `src/desktop/`):**
+  - 8 new v2 WASM exports (`sign_uco_mint_v2_wasm`, `sign_uco_split_transfer_v2_wasm`, `sign_uco_burn_v2_wasm`, `verify_checkpoint_header_v2_wasm`, `verify_uco_unspent_spv_wasm`, `verify_poo_spv_wasm`, `verify_c2sp_cosig_wasm`, and `verify_qr_poo_bundle_wasm`).
+  - Zero-XSS `:9482` workbench (`createElement`/`textContent`), loopback URL validation, session-only `.cookie` auth prompt, live `/v1/events/subscribe` WebSocket refresh, offline static mirror loader, and `<2 KB` QR PoO bundle verification parity.
+- **Mobile SPV SDK Core & CCTS Compliance Docs (`RFC-010`, `src/mobile-ffi/`, `docs/COMPLIANCE_CCTS.md`):**
+  - `grey-misnomer-mobile-ffi` workspace crate (`rlib`/`cdylib`/`staticlib`), `grey_misnomer_mobile.udl` Mozilla `UniFFI` contract, `<2 KB` / `<10 ms` offline QR PoO verifier (`MAX_QR_COSIGS = 5`), zero-panic C-ABI bridge (`gm_mobile_verify_qr_poo_bundle`, `gm_mobile_free_string`), and India BEE CCTS statutory audit mirror mapping.
+
+### Fixed
+- **EscrowLock Bypass Hardening (`src/core/src/uco_engine.rs`):** `apply_split_transfer` now rejects spending any input with `locked_escrow_program: Some(_)` with `RegistryError::EscrowLocked`.
+- **OpenTimestamps Digest Enforcement (`src/daemon/src/tile_sync.rs`):** Fixed dead `_expected_hash` check to strictly call `grey_misnomer_core::ots::verify_ots_bytes`, rejecting stale/mismatched `checkpoint.ots` proofs.
+- **Release Packaging & Blocking CI Gates (`.github/workflows/release.yml`, `pages.yml`):** Fixed artifact upload glob from `grey-misnomer-cli-*` to `grey-misnomer-*` (bundling both `greymisnomerd` and `grey-misnomer-cli`) and added `verify-quality-and-ots` blocking release publication.
+
+---
+
 ## [1.4.0] - 2026-10-19
 
 ### Milestone: Stage 2 (The People's Ledger Protocol & Sovereign Multi-Mirror Publishing — RFC-006)
