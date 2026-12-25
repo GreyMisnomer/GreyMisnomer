@@ -447,6 +447,13 @@ fn apply_split_transfer<S: UcoStoreRead>(
     }
 
     let first = &resolved_inputs[0];
+    for uco in &resolved_inputs {
+        if let Some(escrow) = &uco.locked_escrow_program {
+            return Err(RegistryError::EscrowLocked {
+                program: escrow.clone(),
+            });
+        }
+    }
     for uco in &resolved_inputs[1..] {
         if uco.project_id != first.project_id
             || uco.vintage_year != first.vintage_year

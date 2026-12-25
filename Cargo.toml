@@ -6,5 +6,6 @@ members = [
     "src/witness",
     "src/daemon",
     "src/desktop/src-tauri",
+    "src/mobile-ffi",
 ]
 resolver = "2"

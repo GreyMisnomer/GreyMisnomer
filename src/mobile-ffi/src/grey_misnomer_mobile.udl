@@ -1,0 +1,140 @@
+// Mozilla UniFFI Interface Definition for GreyMisnomer Mobile SPV SDK (RFC-010 §3.1).
+// All u64 quantities cross the FFI boundary as base-10 decimal strings bounded by MAX_UCO_MICRO_UNITS.
+
+namespace grey_misnomer_mobile {
+    [Throws=MobileFfiError]
+    HeaderSummary verify_3root_header(
+        bytes header_bytes,
+        string sequencer_pub_hex,
+        string sequencer_sig_hex
+    );
+
+    [Throws=MobileFfiError]
+    UcoAuditResult verify_uco_unspent_spv(
+        string proof_json,
+        string uco_state_root_hex
+    );
+
+    [Throws=MobileFfiError]
+    PooAuditResult verify_poo_certificate_spv(
+        string proof_json,
+        string poo_archive_root_hex
+    );
+
+    [Throws=MobileFfiError]
+    WitnessReport verify_c2sp_cosignatures(
+        string checkpoint_note,
+        sequence<string> cosigs,
+        record<string, string> witness_pubkeys_hex,
+        u32 threshold_k
+    );
+
+    [Throws=MobileFfiError]
+    OtsReport verify_ots_digest(
+        bytes ots_bytes,
+        bytes target_bytes
+    );
+
+    [Throws=MobileFfiError]
+    QrPooAuditReport verify_qr_poo_bundle(
+        string bundle_json,
+        string pinned_sequencer_pub_hex,
+        record<string, string> pinned_witness_pubkeys_hex,
+        u32 threshold_k
+    );
+
+    [Throws=MobileFfiError]
+    SignedUcoTx sign_uco_split_transfer(
+        string params_json,
+        sequence<string> owner_secret_keys_hex
+    );
+
+    [Throws=MobileFfiError]
+    SignedUcoTx sign_uco_burn(
+        string params_json,
+        string owner_secret_hex
+    );
+};
+
+[Error]
+interface MobileFfiError {
+    InvalidInput(string detail);
+    InvalidHex(string detail);
+    SignatureFailed(string detail);
+    ProofFailed(string detail);
+    WitnessQuorumFailed(string detail);
+    OtsFailed(string detail);
+    QrBundleTooLarge(string detail);
+    Internal(string detail);
+};
+
+dictionary HeaderSummary {
+    u16 version;
+    u32 byte_size;
+    string chain_id;
+    string tree_size;
+    string timestamp_ns;
+    string events_root;
+    string uco_state_root;
+    string poo_archive_root;
+    string active_validators_hash;
+    boolean valid;
+};
+
+dictionary UcoAuditResult {
+    boolean valid;
+    string outpoint;
+    string project_id;
+    string batch_id;
+    u16 vintage_year;
+    string owner;
+    string micro_units;
+    string start_micro_unit;
+    string end_micro_unit;
+    string op_index;
+    string challenge_until_epoch;
+};
+
+dictionary PooAuditResult {
+    boolean valid;
+    string consumed_outpoint;
+    string project_id;
+    string batch_id;
+    u16 vintage_year;
+    string beneficiary;
+    string claim_type;
+    string retirement_epoch;
+    string micro_units;
+    string start_micro_unit;
+    string end_micro_unit;
+};
+
+dictionary WitnessReport {
+    boolean valid;
+    u32 verified_count;
+    u32 threshold;
+    string? error;
+};
+
+dictionary OtsReport {
+    boolean digest_matches;
+    string attested_sha256;
+    string actual_sha256;
+    sequence<string> bitcoin_blocks;
+    sequence<string> pending_calendars;
+};
+
+dictionary QrPooAuditReport {
+    boolean valid;
+    u32 payload_bytes;
+    HeaderSummary header;
+    WitnessReport witness_report;
+    PooAuditResult poo;
+    OtsReport? ots_report;
+};
+
+dictionary SignedUcoTx {
+    string tx_json;
+    string txid;
+    sequence<string> signers;
+};

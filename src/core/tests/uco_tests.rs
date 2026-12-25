@@ -289,6 +289,25 @@ fn test_escrow_lock_blocks_retirement() {
         .apply_in_place(&UcoTransaction::Burn(burn_tx))
         .unwrap_err();
     assert!(matches!(err, RegistryError::EscrowLocked { .. }));
+
+    // Attempt to strip escrow lock via SplitTransfer -> must also fail with EscrowLocked
+    let mut unlock_attempt = UcoSplitTransferTx {
+        inputs: vec![locked_op],
+        outputs: vec![UcoTransferOutputSpec {
+            owner: alice.pubkey(),
+            start_micro_unit: 0,
+            end_micro_unit: 1_000_000,
+            micro_units: 1_000_000,
+            locked_escrow_program: None,
+        }],
+        input_signatures: Vec::new(),
+    };
+    let unlock_p = unlock_attempt.signing_preimage(&state.chain_id, &[0]);
+    unlock_attempt.input_signatures.push(alice.sign(&unlock_p));
+    let xfer_err = state
+        .apply_in_place(&UcoTransaction::SplitTransfer(unlock_attempt))
+        .unwrap_err();
+    assert!(matches!(xfer_err, RegistryError::EscrowLocked { .. }));
 }
 
 #[test]
