@@ -15,6 +15,27 @@ permissions:
   contents: write
 
 jobs:
+  verify-quality-and-ots:
+    name: Format, Clippy, Tests & Strict OTS Suites
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (deny warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run full workspace tests (includes strict OTS digest verification)
+        run: cargo test --workspace
+
   build-release:
     name: Build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
@@ -95,7 +116,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: build-release
+    needs: [verify-quality-and-ots, build-release]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

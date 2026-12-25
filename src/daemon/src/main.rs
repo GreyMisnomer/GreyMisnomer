@@ -14,7 +14,7 @@ use greymisnomerd::genesis::{
 use greymisnomerd::p2p_transport::parse_peer_target;
 use greymisnomerd::rpc::{start_p2p_ws_server, start_rpc_server, AppState};
 use greymisnomerd::storage::ChainStorage;
-use greymisnomerd::tile_sync;
+use greymisnomerd::{onion, tile_export, tile_sync};
 use std::collections::BTreeMap;
 use std::fs;
 use std::sync::Arc;
@@ -230,6 +230,20 @@ async fn main() -> Result<()> {
 
     if let Some(ref seq_kp) = sequencer_key {
         app_state = app_state.with_sequencer_key(Arc::clone(seq_kp));
+    }
+
+    // Log Tor v3 .onion hidden service address once Tor writes <DIR>/hostname
+    if let Some(ref onion_dir) = config.onion_service_dir {
+        onion::spawn_onion_service_logger(onion_dir.clone(), config.p2p_port, config.p2p_ws_port);
+    }
+
+    // Spawn periodic atomic static tile & 3-root checkpoint exporter if configured
+    if let Some(ref export_dir) = config.export_tiles_dir {
+        tile_export::spawn_tile_exporter(
+            storage.clone(),
+            export_dir.clone(),
+            config.export_interval_secs,
+        );
     }
 
     // Spawn tile mirror sync loop if mirrors configured

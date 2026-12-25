@@ -10,10 +10,10 @@ use grey_misnomer_core::auth::{hash_log_leaf, PubKey};
 use grey_misnomer_core::error::RegistryError;
 use grey_misnomer_core::header::CheckpointHeaderV2;
 use grey_misnomer_core::merkle_log::{verify_consistency, MerkleLogTree};
+use grey_misnomer_core::ots::{verify_ots_bytes, OtsError};
 use grey_misnomer_core::tiles::{TileKey, TILE_WIDTH};
 use grey_misnomer_core::uco_engine::{apply_uco, UcoTransaction};
 use grey_misnomer_core::witness::{verify_witness_quorum, Cosignature};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -331,13 +331,22 @@ impl TileSyncEngine {
             })?;
         }
 
-        // 3. Verify OTS proof if required or present
+        // 3. Strictly verify OpenTimestamps SHA-256 digest when present or required
         let ots_bytes = match client.fetch("checkpoint.ots").await {
             Ok(bytes) => {
-                // Verify OTS commits to sha256(parsed_chk.raw_checkpoint_bytes)
-                let mut hasher = Sha256::new();
-                hasher.update(&parsed_chk.raw_checkpoint_bytes);
-                let _expected_hash: [u8; 32] = hasher.finalize().into();
+                if let Err(err) = verify_ots_bytes(&bytes, &parsed_chk.raw_checkpoint_bytes) {
+                    return match err {
+                        OtsError::DigestMismatch { attested, actual } => {
+                            Err(TileSyncError::OtsDigestMismatch {
+                                proof_digest: attested,
+                                checkpoint_digest: actual,
+                            })
+                        }
+                        other => Err(TileSyncError::InvalidCheckpoint(format!(
+                            "invalid checkpoint.ots proof: {other}"
+                        ))),
+                    };
+                }
                 Some(bytes)
             }
             Err(_) => {

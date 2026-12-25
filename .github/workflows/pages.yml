@@ -46,10 +46,10 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy (deny warnings)
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run tests
-        run: cargo test --all
+        run: cargo test --workspace
 
       # ── Build WASM (only runs if quality gates passed) ─────────────────
       - name: Install wasm-pack
@@ -126,6 +126,7 @@ except FileNotFoundError:
 
       - name: Blocking Gate — Strict OTS Digest & Replay Check Before Pages Deploy
         run: |
+          set -euo pipefail
           cargo run -p grey-misnomer-cli -- replay events.jsonl --checkpoints checkpoints --require-ots
           cargo run -p grey-misnomer-cli -- replay docs/events.jsonl --checkpoints docs/checkpoints --require-ots
 

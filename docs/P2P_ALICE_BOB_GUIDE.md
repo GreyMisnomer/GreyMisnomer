@@ -45,9 +45,25 @@ Since Bob needs TCP access to Alice's Port `9483` (while Bob does **not** need i
      `cloudflared tunnel --url http://127.0.0.1:9484 --protocol http2`
   3. Alice shares the generated `https://<random>.trycloudflare.com` URL; Bob connects over Port 443 using:
      `--peer "wss://<random>.trycloudflare.com/v1/p2p/ws"`
-* **Option C5 — Tor `.onion` Hidden Service (`$0` Decentralized NAT-to-NAT, No Tunnel SaaS):**
-  1. Start local Tor (`127.0.0.1:9050` or Tor Browser `127.0.0.1:9150`) with a HiddenServicePort forwarding `9483 -> 127.0.0.1:9483`.
-  2. Bob dials `--peer "<alice_v3_id>.onion:9483" --socks5 127.0.0.1:9050 --onion-only`. Both `GM2P` TCP and `wss://` work over Tor with zero DNS leaks.
+* **Option C5 — Tor `.onion` Hidden Service (`$0` Permanent Decentralized NAT-to-NAT, No Tunnel SaaS):**
+  1. **Install Tor (free & open source):**
+     * **macOS:** `brew install tor`
+     * **Linux (Debian/Ubuntu):** `sudo apt install tor`
+     * **Windows:** Download **Tor Expert Bundle** (gives `tor.exe` on `127.0.0.1:9050`) OR open **Tor Browser** (exposes SOCKS5 on `127.0.0.1:9150`).
+  2. **Alice configures a v3 Hidden Service** in her `torrc` (e.g., `/opt/homebrew/etc/tor/torrc` on Apple Silicon, `/etc/tor/torrc` on Linux, or `torrc` next to `tor.exe` on Windows):
+     ```text
+     HiddenServiceDir /path/to/alice_tor_hs
+     HiddenServicePort 9483 127.0.0.1:9483
+     ```
+     Start `tor`, then launch Alice with `--onion-service /path/to/alice_tor_hs`. `greymisnomerd` automatically reads `hostname` (never touching Tor's secret key!) and logs the exact shareable `--peer <v3_id>.onion:9483` command.
+  3. **Bob connects via Tor SOCKS5** (use `127.0.0.1:9150` if using Tor Browser instead of `tor` daemon):
+     `--peer "<alice_v3_id>.onion:9483" --socks5 127.0.0.1:9050 --onion-only`
+     Both `GM2P` TCP and `ws://` work over Tor indefinitely with zero DNS leaks and zero 60-minute tunnel timeouts.
+* **Option C6 — Permanent `$0` Async Static Tile Mirror (`--export-tiles-dir` + `--tile-mirror`, Zero Live Ports Needed):**
+  *Use this when Alice wants any firewall-restricted Bob (corporate Wi-Fi, mobile hotspot, or offline audit) to sync verified RFC 9162 state over standard HTTPS (`443`) with zero live tunnels.*
+  1. Alice adds `--export-tiles-dir ./public_mirror --export-interval-secs 5` to `greymisnomerd`. Every time `tree_size` advances, the daemon atomically exports (`write temp -> fsync -> rename`) immutable `tile/entries/...`, `tile/<level>/...`, `checkpoints/<N>.json`, `checkpoint`, optional verified `checkpoint.ots`, and `manifest.json`.
+  2. Host `./public_mirror` on any static `$0` host (`GitHub Pages`, `S3`/`R2`, `IPFS`, `Archive.org`, `nginx`/`caddy`, or local LAN `python3 -m http.server 8080 --directory ./public_mirror`).
+  3. Bob runs `greymisnomerd --data-dir ./bob_data --genesis ./genesis_v2.json --tile-mirror "https://<your-mirror-url>" --no-rpc-auth` and verifies all tiles, roots, and transactions locally in `redb`.
 
 ---
 
@@ -217,4 +233,6 @@ Confirm convergence on **both** machines:
 | `tx-mint` fails with `UnknownVvb` | Ensure Alice started with `--genesis ./alice_data/genesis_v2.json` and signed with `--keys ./alice_data/genesis_keys.json` (matching the VVB registered at genesis). |
 | `Peer ... has mismatched chain_id` | Alice and Bob must share the exact same `genesis_v2.json` file; check `status --rpc-url` `Chain ID` matches on both nodes. |
 | `HTTP 401 Unauthorized` on localhost RPC | Pass `--cookie ./alice_data/.cookie` (or start daemon with `--no-rpc-auth` on local loopback). |
+| Tor `--onion-service` stays waiting on `hostname` | Confirm the `tor` process is running with `HiddenServiceDir` readable by your user and `HiddenServicePort 9483 127.0.0.1:9483`. |
+| Bob `--tile-mirror` logs `OtsDigestMismatch` | Mirror served a stale/mismatched `checkpoint.ots`. Re-export with `--export-tiles-dir` (automatically strips mismatched `checkpoint.ots`) or re-stamp the latest `checkpoint` file. |
 

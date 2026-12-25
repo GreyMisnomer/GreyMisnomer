@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 pub const DEFAULT_RPC_PORT: u16 = 9482;
 pub const DEFAULT_P2P_PORT: u16 = 9483;
+pub const DEFAULT_EXPORT_INTERVAL_SECS: u64 = 5;
 
 #[derive(Parser, Debug, Clone)]
 #[command(name = "greymisnomerd")]
@@ -89,6 +90,22 @@ pub struct DaemonConfig {
     /// Disable automatic IPv6 dual-stack companion listener ([::]:p2p_port)
     #[arg(long = "no-ipv6", default_value_t = false, env = "GM_NO_IPV6")]
     pub no_ipv6: bool,
+
+    /// Periodically export immutable RFC 9162 tiles, checkpoint note, checkpoints/<N>.json, and manifest.json
+    #[arg(long = "export-tiles-dir", env = "GM_EXPORT_TILES_DIR")]
+    pub export_tiles_dir: Option<PathBuf>,
+
+    /// Interval in seconds for checking chain growth when --export-tiles-dir is enabled
+    #[arg(
+        long = "export-interval-secs",
+        default_value_t = DEFAULT_EXPORT_INTERVAL_SECS,
+        env = "GM_EXPORT_INTERVAL_SECS"
+    )]
+    pub export_interval_secs: u64,
+
+    /// Path to Tor HiddenServiceDir containing `hostname` (logs shareable v3 .onion peer flags)
+    #[arg(long = "onion-service", env = "GM_ONION_SERVICE")]
+    pub onion_service_dir: Option<PathBuf>,
 }
 
 impl Default for DaemonConfig {
@@ -112,6 +129,9 @@ impl Default for DaemonConfig {
             socks5_proxy: None,
             onion_only: false,
             no_ipv6: false,
+            export_tiles_dir: None,
+            export_interval_secs: DEFAULT_EXPORT_INTERVAL_SECS,
+            onion_service_dir: None,
         }
     }
 }

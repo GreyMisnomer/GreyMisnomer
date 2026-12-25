@@ -319,3 +319,252 @@ async fn test_full_witness_tiles_daemon_rpc_lifecycle() {
     let _ = fs::remove_dir_all(&db_dir);
     let _ = fs::remove_dir_all(&db2_dir);
 }
+
+fn encode_ots_varuint(mut v: u64, out: &mut Vec<u8>) {
+    loop {
+        let mut b = (v & 0x7f) as u8;
+        v >>= 7;
+        if v != 0 {
+            b |= 0x80;
+        }
+        out.push(b);
+        if v == 0 {
+            break;
+        }
+    }
+}
+
+fn build_synthetic_ots_proof(target_bytes: &[u8], btc_height: u64) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+
+    let digest = Sha256::digest(target_bytes);
+    let mut out = Vec::new();
+    out.extend_from_slice(&grey_misnomer_core::ots::OTS_HEADER_MAGIC);
+    encode_ots_varuint(1, &mut out);
+    out.push(0x08); // OP_SHA256
+    out.extend_from_slice(&digest);
+    out.push(0x00); // OP_ATTESTATION
+    out.extend_from_slice(&grey_misnomer_core::ots::BITCOIN_ATTESTATION_TAG);
+    let mut height_payload = Vec::new();
+    encode_ots_varuint(btc_height, &mut height_payload);
+    encode_ots_varuint(height_payload.len() as u64, &mut out);
+    out.extend_from_slice(&height_payload);
+    out
+}
+
+#[tokio::test]
+async fn test_alice_export_tiles_http_mirror_bob_sync_convergence() {
+    use axum::extract::{Path as AxumPath, State};
+    use axum::routing::get;
+    use axum::Router;
+    use grey_misnomer_core::uco::{OutPoint, PoOClaimType};
+    use grey_misnomer_core::uco_engine::{UcoBurnTx, UcoSplitTransferTx, UcoTransferOutputSpec};
+    use greymisnomerd::chain_commit::sequence_and_commit_tx;
+    use greymisnomerd::genesis::{apply_genesis_to_storage, generate_genesis_v2};
+    use greymisnomerd::tile_export::export_storage_snapshot;
+    use std::path::Component;
+    use std::sync::Arc;
+    use tokio::net::TcpListener;
+
+    let root_dir = temp_test_dir("gm_http_mirror_e2e");
+    let alice_dir = root_dir.join("alice");
+    let bob_dir = root_dir.join("bob");
+    let bob2_dir = root_dir.join("bob2");
+    let mirror_dir = root_dir.join("public_mirror");
+    fs::create_dir_all(&alice_dir).unwrap();
+    fs::create_dir_all(&bob_dir).unwrap();
+    fs::create_dir_all(&bob2_dir).unwrap();
+
+    // 1. Alice bootstraps genesis and executes Mint -> SplitTransfer -> BurnPoO
+    let alice_storage = ChainStorage::open(alice_dir.join("chainstate.redb")).unwrap();
+    let (genesis, bundle) = generate_genesis_v2("StaticMirrorNet", None);
+    apply_genesis_to_storage(&alice_storage, &genesis).unwrap();
+
+    let seq_kp = bundle.sequencer.to_keypair().unwrap();
+    let vvb_kp = bundle.vvb.to_keypair().unwrap();
+    let alice_kp = bundle.alice.to_keypair().unwrap();
+    let bob_kp = bundle.bob.to_keypair().unwrap();
+    let (event_tx, _) = broadcast::channel(16);
+
+    let mut mint = UcoMintTx {
+        project_id: "SOLAR-MIRROR-01".to_string(),
+        batch_id: "B-2026-01".to_string(),
+        vintage_year: 2026,
+        micro_units: 10_000_000,
+        initial_owner: alice_kp.pubkey(),
+        methodology_hash: [0x12; 32],
+        mrv_data_root: [0x34; 32],
+        mrv_blob_mirrors: vec!["https://mirror-a.example/mrv.bin".to_string()],
+        challenge_window_epochs: 0,
+        vvb_signatures: Vec::new(),
+    };
+    let mint_sig = vvb_kp.sign(&mint.signing_preimage(&genesis.chain_id));
+    mint.vvb_signatures.push((vvb_kp.pubkey(), mint_sig));
+    let (mint_txid, _, _) = sequence_and_commit_tx(
+        &alice_storage,
+        &event_tx,
+        &UcoTransaction::Mint(mint),
+        Some(&seq_kp),
+    )
+    .unwrap();
+
+    let mint_outpoint = OutPoint::new(mint_txid, 0);
+    let mut transfer = UcoSplitTransferTx {
+        inputs: vec![mint_outpoint],
+        outputs: vec![
+            UcoTransferOutputSpec {
+                owner: bob_kp.pubkey(),
+                start_micro_unit: 0,
+                end_micro_unit: 4_000_000,
+                micro_units: 4_000_000,
+                locked_escrow_program: None,
+            },
+            UcoTransferOutputSpec {
+                owner: alice_kp.pubkey(),
+                start_micro_unit: 4_000_000,
+                end_micro_unit: 10_000_000,
+                micro_units: 6_000_000,
+                locked_escrow_program: None,
+            },
+        ],
+        input_signatures: Vec::new(),
+    };
+    let xfer_sig = alice_kp.sign(&transfer.signing_preimage(&genesis.chain_id, &[0]));
+    transfer.input_signatures.push(xfer_sig);
+    let (xfer_txid, _, _) = sequence_and_commit_tx(
+        &alice_storage,
+        &event_tx,
+        &UcoTransaction::SplitTransfer(transfer),
+        Some(&seq_kp),
+    )
+    .unwrap();
+
+    let bob_outpoint = OutPoint::new(xfer_txid, 0);
+    let mut burn = UcoBurnTx {
+        input: bob_outpoint,
+        start_micro_unit: 0,
+        end_micro_unit: 1_500_000,
+        micro_units: 1_500_000,
+        beneficiary: "Bob Compliance 2026".to_string(),
+        claim_type: PoOClaimType::Voluntary,
+        owner_sig: grey_misnomer_core::auth::Signature::from_bytes([0u8; 64]),
+        change_owner: Some(bob_kp.pubkey()),
+    };
+    burn.owner_sig = bob_kp.sign(&burn.signing_preimage(&genesis.chain_id, 0));
+    let (_, alice_header, _) = sequence_and_commit_tx(
+        &alice_storage,
+        &event_tx,
+        &UcoTransaction::Burn(burn),
+        Some(&seq_kp),
+    )
+    .unwrap();
+
+    // 2. Alice exports immutable RFC 9162 static tiles + checkpoint + manifest.json atomically
+    let summary = export_storage_snapshot(&alice_storage, &mirror_dir)
+        .unwrap()
+        .expect("exported snapshot");
+    assert_eq!(summary.tree_size, 3);
+    assert!(mirror_dir.join("tile/entries/000.p/3").exists());
+    assert!(mirror_dir.join("tile/0/000.p/3").exists());
+    assert!(mirror_dir.join("tile/1/000.p/2").exists());
+    assert!(mirror_dir.join("tile/2/000.p/1").exists());
+    assert!(mirror_dir.join("checkpoints/3.json").exists());
+    assert!(mirror_dir.join("checkpoint").exists());
+    assert!(mirror_dir.join("manifest.json").exists());
+
+    // 3. Serve mirror_dir over an ephemeral localhost HTTP server
+    let shared_dir = Arc::new(mirror_dir.clone());
+    let static_app = Router::new()
+        .route(
+            "/*path",
+            get(
+                |State(base): State<Arc<PathBuf>>, AxumPath(rel): AxumPath<String>| async move {
+                    let rel_path = PathBuf::from(&rel);
+                    if rel_path
+                        .components()
+                        .any(|c| !matches!(c, Component::Normal(_)))
+                    {
+                        return (StatusCode::BAD_REQUEST, Vec::<u8>::new());
+                    }
+                    match fs::read(base.join(rel_path)) {
+                        Ok(bytes) => (StatusCode::OK, bytes),
+                        Err(_) => (StatusCode::NOT_FOUND, Vec::<u8>::new()),
+                    }
+                },
+            ),
+        )
+        .with_state(shared_dir);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, static_app).await;
+    });
+    let mirror_url = format!("http://127.0.0.1:{}", addr.port());
+
+    // 4. Bob syncs purely over HTTP from the static tile mirror using public genesis_v2.json
+    let bob_storage = ChainStorage::open(bob_dir.join("chainstate.redb")).unwrap();
+    apply_genesis_to_storage(&bob_storage, &genesis).unwrap();
+
+    let engine = TileSyncEngine::new(std::slice::from_ref(&mirror_url), BTreeMap::new(), 0, false);
+    let res = engine.sync_once(&bob_storage).await.expect("bob HTTP sync");
+    assert_eq!(
+        res,
+        greymisnomerd::tile_sync::SyncResult::Advanced {
+            from_size: 0,
+            to_size: 3,
+            events_applied: 3,
+        }
+    );
+
+    {
+        let rtx = bob_storage.read_tx().unwrap();
+        assert_eq!(rtx.tree_size(), 3);
+        assert_eq!(rtx.poo_count(), 1);
+        let ucos = rtx.list_unspent_outputs().unwrap();
+        assert_eq!(ucos.len(), 2);
+        let total_active: u64 = ucos.iter().map(|u| u.micro_units).sum();
+        assert_eq!(total_active, 8_500_000);
+        let bob_note = rtx.get_latest_checkpoint().unwrap().unwrap();
+        let bob_header =
+            greymisnomerd::chain_commit::parse_header_from_checkpoint_note(&bob_note).unwrap();
+        assert_eq!(bob_header.events_root, alice_header.events_root);
+        assert_eq!(bob_header.uco_state_root, alice_header.uco_state_root);
+        assert_eq!(bob_header.poo_archive_root, alice_header.poo_archive_root);
+    }
+
+    assert_eq!(
+        engine.sync_once(&bob_storage).await.unwrap(),
+        greymisnomerd::tile_sync::SyncResult::UpToDate { tree_size: 3 }
+    );
+
+    // 5. Verify TileSyncEngine strictly rejects stale/mismatched checkpoint.ots digests
+    let bob2_storage = ChainStorage::open(bob2_dir.join("chainstate.redb")).unwrap();
+    apply_genesis_to_storage(&bob2_storage, &genesis).unwrap();
+
+    let bad_ots = build_synthetic_ots_proof(b"wrong-checkpoint-bytes", 972_001);
+    fs::write(mirror_dir.join("checkpoint.ots"), &bad_ots).unwrap();
+
+    let strict_engine = TileSyncEngine::new(&[mirror_url], BTreeMap::new(), 0, true);
+    let err = strict_engine.sync_once(&bob2_storage).await.unwrap_err();
+    assert!(
+        matches!(err, TileSyncError::OtsDigestMismatch { .. }),
+        "expected OtsDigestMismatch, got {err:?}"
+    );
+
+    // Matching synthetic OTS proof succeeds cleanly
+    let chk_bytes = fs::read(mirror_dir.join("checkpoint")).unwrap();
+    let good_ots = build_synthetic_ots_proof(&chk_bytes, 972_002);
+    fs::write(mirror_dir.join("checkpoint.ots"), &good_ots).unwrap();
+    assert_eq!(
+        strict_engine.sync_once(&bob2_storage).await.unwrap(),
+        greymisnomerd::tile_sync::SyncResult::Advanced {
+            from_size: 0,
+            to_size: 3,
+            events_applied: 3,
+        }
+    );
+
+    server_handle.abort();
+    let _ = fs::remove_dir_all(&root_dir);
+}
