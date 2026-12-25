@@ -1,7 +1,8 @@
 /**
  * GreyMisnomer Sovereign Web Worker
  * Offloads heavy WebAssembly ledger replay, Merkle tree commitments,
- * and state transition simulations to a background thread to maintain fluid 60fps UI.
+ * 3-root SPV/C2SP/OTS verification (RFC-009), and state transition simulations
+ * to a background thread to maintain fluid 60fps UI.
  *
  * Concurrency Protocol:
  * - Inbound: { id, action, payload }
@@ -13,7 +14,12 @@
 import init, {
   replay_event_log,
   build_commitment,
-  simulate_apply_wasm
+  simulate_apply_wasm,
+  verify_checkpoint_header_v2_wasm,
+  verify_uco_unspent_spv_wasm,
+  verify_poo_spv_wasm,
+  verify_c2sp_cosig_wasm,
+  verify_ots_wasm
 } from '../pkg/grey_misnomer_wasm.js';
 
 let wasmReady = false;
@@ -47,7 +53,6 @@ self.onmessage = async function(e) {
         const lines = eventsJsonl.split('\n').filter(l => l.trim().length > 0);
         const total = lines.length;
 
-        // Emit initial progress
         self.postMessage({
           id,
           type: 'PROGRESS',
@@ -57,7 +62,6 @@ self.onmessage = async function(e) {
           statusText: `Validating ${total} canonical ledger events...`
         });
 
-        // For large event streams, report incremental progress every 50 events
         if (total > 50) {
           for (let i = 50; i < total; i += 50) {
             self.postMessage({
@@ -71,11 +75,9 @@ self.onmessage = async function(e) {
           }
         }
 
-        // Execute full atomic Rust WASM verification
         const rawSummary = replay_event_log(eventsJsonl);
         const parsed = JSON.parse(rawSummary);
 
-        // Emit completion progress
         self.postMessage({
           id,
           type: 'PROGRESS',
@@ -111,6 +113,67 @@ self.onmessage = async function(e) {
         const rawSim = simulate_apply_wasm(eventsJsonl, evStr);
         const parsed = JSON.parse(rawSim);
         self.postMessage({ id, type: 'SUCCESS', data: parsed });
+        break;
+      }
+
+      case 'VERIFY_CHECKPOINT_V2': {
+        const { headerInput, sequencerPubkeyHex, sequencerSigHex } = payload || {};
+        if (!headerInput) {
+          throw new Error('VERIFY_CHECKPOINT_V2 requires headerInput');
+        }
+        const raw = verify_checkpoint_header_v2_wasm(
+          headerInput,
+          sequencerPubkeyHex || '',
+          sequencerSigHex || ''
+        );
+        self.postMessage({ id, type: 'SUCCESS', data: JSON.parse(raw) });
+        break;
+      }
+
+      case 'VERIFY_UCO_SPV': {
+        const { proofJson, expectedRootHex } = payload || {};
+        if (!proofJson || !expectedRootHex) {
+          throw new Error('VERIFY_UCO_SPV requires proofJson and expectedRootHex');
+        }
+        const pStr = typeof proofJson === 'string' ? proofJson : JSON.stringify(proofJson);
+        const raw = verify_uco_unspent_spv_wasm(pStr, expectedRootHex);
+        self.postMessage({ id, type: 'SUCCESS', data: JSON.parse(raw) });
+        break;
+      }
+
+      case 'VERIFY_POO_SPV': {
+        const { proofJson, expectedRootHex } = payload || {};
+        if (!proofJson || !expectedRootHex) {
+          throw new Error('VERIFY_POO_SPV requires proofJson and expectedRootHex');
+        }
+        const pStr = typeof proofJson === 'string' ? proofJson : JSON.stringify(proofJson);
+        const raw = verify_poo_spv_wasm(pStr, expectedRootHex);
+        self.postMessage({ id, type: 'SUCCESS', data: JSON.parse(raw) });
+        break;
+      }
+
+      case 'VERIFY_C2SP_COSIG': {
+        const { checkpointNote, cosigLines, witnessPubkeys, quorumK } = payload || {};
+        if (!checkpointNote || !witnessPubkeys) {
+          throw new Error('VERIFY_C2SP_COSIG requires checkpointNote and witnessPubkeys');
+        }
+        const cosigStr = Array.isArray(cosigLines) ? JSON.stringify(cosigLines) : (cosigLines || '[]');
+        const witStr = typeof witnessPubkeys === 'string' ? witnessPubkeys : JSON.stringify(witnessPubkeys);
+        const k = Number(quorumK || 1);
+        const raw = verify_c2sp_cosig_wasm(checkpointNote, cosigStr, witStr, k);
+        self.postMessage({ id, type: 'SUCCESS', data: JSON.parse(raw) });
+        break;
+      }
+
+      case 'VERIFY_OTS_PROOF': {
+        const { otsBytes, targetBytes } = payload || {};
+        if (!otsBytes || !targetBytes) {
+          throw new Error('VERIFY_OTS_PROOF requires otsBytes and targetBytes');
+        }
+        const otsArr = otsBytes instanceof Uint8Array ? otsBytes : new Uint8Array(otsBytes);
+        const targetArr = targetBytes instanceof Uint8Array ? targetBytes : new TextEncoder().encode(targetBytes);
+        const raw = verify_ots_wasm(otsArr, targetArr);
+        self.postMessage({ id, type: 'SUCCESS', data: JSON.parse(raw) });
         break;
       }
 

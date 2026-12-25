@@ -225,6 +225,18 @@ Confirm convergence on **both** machines:
 
 ---
 
+## Step 7: Visual Browser & Tauri Desktop Workbench (`RFC-009` / Stage 4.9)
+
+Both `docs/app.html` and the Tauri desktop app (`src/desktop/`) include the live **Sovereign Node v2 Workbench & 3-Root SPV Explorer**:
+
+1. Click the top-bar status pill (**`Sovereign Node (:9482)`** / **`Auth Required (.cookie)`** / **`WASM Sandbox`**) to open the workbench modal.
+2. **Custom Loopback Port / Auth:** Edit the RPC URL (e.g., `http://127.0.0.1:9582` for same-PC Bob) and optionally paste `__cookie__:<token>` from `.greymisnomer/.cookie` (kept in session memory only; non-loopback URLs are blocked).
+3. **Overview & Active UCOs:** Inspect active UCOs with exact integer `[start, end)` serial intervals and `BigInt`-safe decimal credits. Click **Transfer** or **Retire PoO** to sign `UcoSplitTransferTx` / `UcoBurnTx` **locally inside browser WebAssembly** (private keys never touch `:9482`) and auto-refresh via `/v1/events/subscribe`.
+4. **Peers & Mempool:** Confirm connected `GM2P`, `wss://`, and `.onion` peers plus pending mempool transactions.
+5. **3-Root SPV & Static Mirrors (Works Offline):** Click **Verify SPV** on any UCO, **Pull From :9482**, or paste a Stage 4.8 `--export-tiles-dir` HTTPS mirror URL to verify `CheckpointHeaderV2`, `UcoUnspentSpvProof`, `PooRetirementSpvProof`, C2SP witness quorums, and `.ots` SHA-256 digests off the main thread in WebAssembly (`worker.js`).
+
+---
+
 ## Troubleshooting Checklist
 
 | Symptom | Cause & Fix |

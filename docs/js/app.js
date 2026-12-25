@@ -11,7 +11,14 @@
       sign_burn_intent_wasm,
       sign_mint_intent_wasm,
       simulate_apply_wasm,
-      verify_ots_wasm
+      verify_ots_wasm,
+      sign_uco_mint_v2_wasm,
+      sign_uco_split_transfer_v2_wasm,
+      sign_uco_burn_v2_wasm,
+      verify_checkpoint_header_v2_wasm,
+      verify_uco_unspent_spv_wasm,
+      verify_poo_spv_wasm,
+      verify_c2sp_cosig_wasm
     } from '../pkg/grey_misnomer_wasm.js';
 
     import {
@@ -179,6 +186,32 @@
           const evStr = typeof payload.eventJson === 'string' ? payload.eventJson : JSON.stringify(payload.eventJson);
           const raw = simulate_apply_wasm(payload.eventsJsonl, evStr);
           return JSON.parse(raw);
+        }
+        case 'VERIFY_CHECKPOINT_V2': {
+          const raw = verify_checkpoint_header_v2_wasm(
+            payload.headerInput,
+            payload.sequencerPubkeyHex || '',
+            payload.sequencerSigHex || ''
+          );
+          return JSON.parse(raw);
+        }
+        case 'VERIFY_UCO_SPV': {
+          const pStr = typeof payload.proofJson === 'string' ? payload.proofJson : JSON.stringify(payload.proofJson);
+          return JSON.parse(verify_uco_unspent_spv_wasm(pStr, payload.expectedRootHex));
+        }
+        case 'VERIFY_POO_SPV': {
+          const pStr = typeof payload.proofJson === 'string' ? payload.proofJson : JSON.stringify(payload.proofJson);
+          return JSON.parse(verify_poo_spv_wasm(pStr, payload.expectedRootHex));
+        }
+        case 'VERIFY_C2SP_COSIG': {
+          const cosigStr = Array.isArray(payload.cosigLines) ? JSON.stringify(payload.cosigLines) : (payload.cosigLines || '[]');
+          const witStr = typeof payload.witnessPubkeys === 'string' ? payload.witnessPubkeys : JSON.stringify(payload.witnessPubkeys);
+          return JSON.parse(verify_c2sp_cosig_wasm(payload.checkpointNote, cosigStr, witStr, Number(payload.quorumK || 1)));
+        }
+        case 'VERIFY_OTS_PROOF': {
+          const otsArr = payload.otsBytes instanceof Uint8Array ? payload.otsBytes : new Uint8Array(payload.otsBytes);
+          const targetArr = payload.targetBytes instanceof Uint8Array ? payload.targetBytes : new TextEncoder().encode(payload.targetBytes);
+          return JSON.parse(verify_ots_wasm(otsArr, targetArr));
         }
         default:
           throw new Error(`Unsupported fallback action: ${action}`);
@@ -3743,12 +3776,115 @@
     }
 
     // ══════════════════════════════════════════════════════════════════
-    //  SOVEREIGN DAEMON STATUS & MODAL (Stage 4.16)
+    //  SOVEREIGN DAEMON v2 WORKBENCH & 3-ROOT SPV EXPLORER (RFC-009)
     // ══════════════════════════════════════════════════════════════════
     const daemonClient = new NodeClient();
     window.daemonClient = daemonClient;
     window.formatMicroUnitsToCredits = formatMicroUnitsToCredits;
     window.parseCreditsToMicroUnits = parseCreditsToMicroUnits;
+    window.signUcoMintV2 = (params, vvbSecretHex) => JSON.parse(sign_uco_mint_v2_wasm(typeof params === 'string' ? params : JSON.stringify(params), vvbSecretHex));
+    window.signUcoSplitTransferV2 = (params, secretKeys) => JSON.parse(sign_uco_split_transfer_v2_wasm(typeof params === 'string' ? params : JSON.stringify(params), typeof secretKeys === 'string' ? secretKeys : JSON.stringify(secretKeys)));
+    window.signUcoBurnV2 = (params, ownerSecretHex) => JSON.parse(sign_uco_burn_v2_wasm(typeof params === 'string' ? params : JSON.stringify(params), ownerSecretHex));
+
+    let daemonWsSub = null;
+    let daemonCachedUcos = [];
+    let daemonTxContext = null; // { mode: 'transfer'|'burn', uco }
+
+    function clearEl(node) {
+      while (node.firstChild) node.removeChild(node.firstChild);
+    }
+
+    function createStyledEl(tag, styleText = '', textContent = null, id = null) {
+      const el = document.createElement(tag);
+      if (styleText) el.style.cssText = styleText;
+      if (id) el.id = id;
+      if (textContent !== null && textContent !== undefined) el.textContent = String(textContent);
+      return el;
+    }
+
+    function setDaemonConnError(msg) {
+      const box = document.getElementById('daemonConnError');
+      if (!box) return;
+      if (!msg) {
+        box.style.display = 'none';
+        box.textContent = '';
+      } else {
+        box.style.display = 'block';
+        box.textContent = msg;
+      }
+    }
+
+    function closeDaemonWs() {
+      if (daemonWsSub) {
+        daemonWsSub.close();
+        daemonWsSub = null;
+      }
+      const wsBadge = document.getElementById('daemonWsStatus');
+      if (wsBadge) {
+        wsBadge.textContent = 'WS: idle';
+        wsBadge.style.color = 'var(--muted)';
+      }
+    }
+
+    function ensureDaemonWsSubscribed() {
+      closeDaemonWs();
+      const wsBadge = document.getElementById('daemonWsStatus');
+      if (!daemonClient.isConnected || typeof WebSocket === 'undefined') return;
+      try {
+        daemonWsSub = daemonClient.subscribeEvents(
+          (evt) => {
+            if (evt && evt.event === 'tx_committed') {
+              refreshDaemonWorkbench();
+            }
+          },
+          (state) => {
+            if (!wsBadge) return;
+            if (state === 'connected') {
+              wsBadge.textContent = 'WS: live';
+              wsBadge.style.color = 'var(--green)';
+            } else if (state === 'connecting') {
+              wsBadge.textContent = 'WS: connecting';
+              wsBadge.style.color = 'var(--amber)';
+            } else {
+              wsBadge.textContent = 'WS: offline';
+              wsBadge.style.color = 'var(--muted)';
+            }
+          }
+        );
+      } catch (_) {
+        // Ignore WS failures in restricted environments
+      }
+    }
+
+    function switchDaemonTab(tab) {
+      const tabs = ['ucos', 'network', 'spv'];
+      for (const name of tabs) {
+        const cap = name.charAt(0).toUpperCase() + name.slice(1);
+        const btn = document.getElementById(`daemonTabBtn${cap}`);
+        const panel = document.getElementById(`daemonTabPanel${cap}`);
+        const isActive = name === tab;
+        if (btn) btn.classList.toggle('active', isActive);
+        if (panel) panel.style.display = isActive ? 'flex' : 'none';
+      }
+    }
+
+    function applyDaemonConnectionSettings() {
+      const urlInput = document.getElementById('daemonRpcUrlInput');
+      const tokenInput = document.getElementById('daemonAuthTokenInput');
+      try {
+        if (urlInput && urlInput.value.trim()) {
+          daemonClient.setBaseUrl(urlInput.value);
+        }
+        if (tokenInput) {
+          daemonClient.setAuthToken(tokenInput.value);
+        }
+        setDaemonConnError('');
+      } catch (err) {
+        setDaemonConnError(err.message || String(err));
+        return;
+      }
+      probeDaemonStatus();
+    }
 
     async function probeDaemonStatus() {
       const badge = document.getElementById('nodeStatusBadge');
@@ -3758,61 +3894,478 @@
 
       const res = await daemonClient.probeConnection();
       if (res.ok && res.status) {
+        setDaemonConnError('');
         dot.style.background = 'var(--green)';
         dot.style.boxShadow = '0 0 6px var(--green)';
         badge.style.borderColor = 'rgba(46, 204, 113, 0.4)';
         badge.style.background = 'rgba(46, 204, 113, 0.08)';
-        text.textContent = 'Sovereign Node (:9482)';
-        renderDaemonModalDetails(res.status);
+        text.textContent = `Sovereign Node (:${res.status.rpcPort || 9482})`;
+        renderDaemonModalDetails(res.status, false);
+        const modal = document.getElementById('modalDaemon');
+        if (modal && modal.classList.contains('show')) {
+          ensureDaemonWsSubscribed();
+          await refreshDaemonWorkbench();
+        }
       } else {
-        dot.style.background = 'var(--muted)';
+        closeDaemonWs();
+        dot.style.background = res.unauthorized ? 'var(--amber)' : 'var(--muted)';
         dot.style.boxShadow = 'none';
-        badge.style.borderColor = 'rgba(100, 116, 139, 0.4)';
-        badge.style.background = 'rgba(100, 116, 139, 0.08)';
-        text.textContent = 'WASM Sandbox';
-        renderDaemonModalDetails(null);
+        badge.style.borderColor = res.unauthorized ? 'rgba(245, 158, 11, 0.45)' : 'rgba(100, 116, 139, 0.4)';
+        badge.style.background = res.unauthorized ? 'rgba(245, 158, 11, 0.08)' : 'rgba(100, 116, 139, 0.08)';
+        text.textContent = res.unauthorized ? 'Auth Required (.cookie)' : 'WASM Sandbox';
+        renderDaemonModalDetails(null, Boolean(res.unauthorized));
+        renderDaemonUcos([]);
+        renderDaemonPeers(null);
+        renderDaemonMempool(null);
       }
     }
 
-    function renderDaemonModalDetails(status) {
+    function renderDaemonModalDetails(status, unauthorized = false) {
       const container = document.getElementById('daemonModalContent');
       if (!container) return;
-      if (!status) {
-        container.innerHTML = `
-          <div style="padding:1rem; text-align:center; color:var(--muted); font-size:0.85rem;">
-            Local daemon offline or unreachable at <code>http://127.0.0.1:9482</code>.<br>
-            Using client-side WebAssembly verification fallback.
-          </div>`;
+      clearEl(container);
+
+      if (unauthorized) {
+        const box = createStyledEl('div', 'padding:0.9rem; text-align:center; color:#fde68a; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.35); border-radius:6px; font-size:0.82rem;');
+        box.appendChild(document.createTextNode('HTTP 401 Unauthorized: paste the token from '));
+        box.appendChild(createStyledEl('code', 'color:var(--cyan);', '.greymisnomer/.cookie'));
+        box.appendChild(document.createTextNode(' (format __cookie__:<token> or raw token) into the field above and click Probe.'));
+        container.appendChild(box);
         return;
       }
-      container.innerHTML = `
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:0.75rem; font-size:0.82rem;">
-          <div style="background:rgba(0,0,0,0.2); padding:0.6rem; border-radius:6px; border:1px solid var(--border);">
-            <div style="color:var(--muted); font-size:0.7rem; text-transform:uppercase;">Chain ID</div>
-            <div style="font-family:var(--mono); font-weight:600; color:var(--purple);" id="daemonModalChainId">${status.chainId}</div>
-          </div>
-          <div style="background:rgba(0,0,0,0.2); padding:0.6rem; border-radius:6px; border:1px solid var(--border);">
-            <div style="color:var(--muted); font-size:0.7rem; text-transform:uppercase;">Tree Size (Leaves)</div>
-            <div style="font-family:var(--mono); font-weight:600; color:var(--green);" id="daemonModalTreeSize">${status.treeSize.toString()}</div>
-          </div>
-          <div style="background:rgba(0,0,0,0.2); padding:0.6rem; border-radius:6px; border:1px solid var(--border);">
-            <div style="color:var(--muted); font-size:0.7rem; text-transform:uppercase;">Current Epoch</div>
-            <div style="font-family:var(--mono); font-weight:600; color:var(--blue);" id="daemonModalEpoch">${status.currentEpoch.toString()}</div>
-          </div>
-          <div style="background:rgba(0,0,0,0.2); padding:0.6rem; border-radius:6px; border:1px solid var(--border);">
-            <div style="color:var(--muted); font-size:0.7rem; text-transform:uppercase;">Active UCOs</div>
-            <div style="font-family:var(--mono); font-weight:600; color:var(--amber);" id="daemonModalUcos">${status.activeUcosCount.toString()}</div>
-          </div>
-          <div style="background:rgba(0,0,0,0.2); padding:0.6rem; border-radius:6px; border:1px solid var(--border);">
-            <div style="color:var(--muted); font-size:0.7rem; text-transform:uppercase;">PoO Receipts</div>
-            <div style="font-family:var(--mono); font-weight:600; color:var(--cyan);" id="daemonModalPoos">${status.pooCount.toString()}</div>
-          </div>
-          <div style="background:rgba(0,0,0,0.2); padding:0.6rem; border-radius:6px; border:1px solid var(--border);">
-            <div style="color:var(--muted); font-size:0.7rem; text-transform:uppercase;">RPC Port</div>
-            <div style="font-family:var(--mono); font-weight:600; color:var(--text);">${status.rpcPort}</div>
-          </div>
-        </div>
-      `;
+
+      if (!status) {
+        const box = createStyledEl('div', 'padding:1rem; text-align:center; color:var(--muted); font-size:0.85rem;');
+        box.appendChild(document.createTextNode('Local daemon offline or unreachable at '));
+        box.appendChild(createStyledEl('code', 'color:var(--cyan);', daemonClient.baseUrl));
+        box.appendChild(document.createElement('br'));
+        box.appendChild(document.createTextNode('Using client-side WebAssembly verification fallback. Offline 3-Root SPV & Static Mirrors remain active in Tab 3.'));
+        container.appendChild(box);
+        return;
+      }
+
+      const grid = createStyledEl('div', 'display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:0.7rem; font-size:0.8rem;');
+      const cards = [
+        ['Chain ID', status.chainId, 'var(--purple)', 'daemonModalChainId'],
+        ['Tree Size (Leaves)', status.treeSize.toString(), 'var(--green)', 'daemonModalTreeSize'],
+        ['Current Epoch', status.currentEpoch.toString(), 'var(--blue)', 'daemonModalEpoch'],
+        ['Active UCOs', status.activeUcosCount.toString(), 'var(--amber)', 'daemonModalUcos'],
+        ['PoO Receipts', status.pooCount.toString(), 'var(--cyan)', 'daemonModalPoos'],
+        ['RPC Port', String(status.rpcPort), 'var(--text)', null],
+      ];
+      for (const [label, value, color, valId] of cards) {
+        const card = createStyledEl('div', 'background:rgba(0,0,0,0.2); padding:0.55rem 0.65rem; border-radius:6px; border:1px solid var(--border); overflow:hidden;');
+        card.appendChild(createStyledEl('div', 'color:var(--muted); font-size:0.68rem; text-transform:uppercase; margin-bottom:0.15rem;', label));
+        card.appendChild(createStyledEl('div', `font-family:var(--mono); font-weight:600; color:${color}; word-break:break-all; font-size:0.78rem;`, value, valId));
+        grid.appendChild(card);
+      }
+      container.appendChild(grid);
+    }
+
+    function renderDaemonUcos(ucos) {
+      const container = document.getElementById('daemonUcosContainer');
+      if (!container) return;
+      clearEl(container);
+      daemonCachedUcos = Array.isArray(ucos) ? ucos : [];
+
+      if (daemonCachedUcos.length === 0) {
+        container.appendChild(createStyledEl('div', 'padding:0.7rem; font-size:0.78rem; color:var(--muted); border:1px dashed var(--border); border-radius:6px; text-align:center;', daemonClient.isConnected ? 'No active UCOs yet.' : 'Connect to a live :9482 daemon to inspect UCOs.'));
+        return;
+      }
+
+      const activePub = activeKey ? activeKey.pubkey : '';
+      for (const uco of daemonCachedUcos) {
+        const row = createStyledEl('div', 'background:rgba(0,0,0,0.24); border:1px solid var(--border); border-radius:6px; padding:0.6rem 0.7rem; display:flex; flex-direction:column; gap:0.35rem; font-size:0.76rem;');
+
+        const top = createStyledEl('div', 'display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap;');
+        const left = createStyledEl('div', 'display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;');
+        left.appendChild(createStyledEl('span', 'font-weight:700; color:var(--text);', `${uco.projectId} (${uco.vintageYear})`));
+        left.appendChild(createStyledEl('span', 'font-family:var(--mono); color:var(--green); font-weight:600;', `${formatMicroUnitsToCredits(uco.microUnits)} tCO2e`));
+        left.appendChild(createStyledEl('span', 'font-family:var(--mono); color:var(--muted); font-size:0.71rem;', `[${uco.startMicroUnit.toString()}, ${uco.endMicroUnit.toString()})`));
+        if (activePub && uco.owner === activePub) {
+          left.appendChild(createStyledEl('span', 'font-size:0.66rem; padding:0.1rem 0.35rem; border-radius:999px; background:rgba(46,204,113,0.18); color:var(--green); border:1px solid rgba(46,204,113,0.4);', 'YOUR KEY'));
+        }
+        top.appendChild(left);
+
+        const actions = createStyledEl('div', 'display:flex; gap:0.35rem; flex-wrap:wrap;');
+        const btnXfer = createStyledEl('button', '', 'Transfer');
+        btnXfer.className = 'btn btn-secondary btn-xs';
+        btnXfer.addEventListener('click', () => openDaemonTxForm('transfer', uco));
+        const btnBurn = createStyledEl('button', '', 'Retire PoO');
+        btnBurn.className = 'btn btn-secondary btn-xs';
+        btnBurn.addEventListener('click', () => openDaemonTxForm('burn', uco));
+        const btnSpv = createStyledEl('button', '', 'Verify SPV');
+        btnSpv.className = 'btn btn-secondary btn-xs';
+        btnSpv.addEventListener('click', () => verifyDaemonSpvOutpoint(uco.outpoint));
+        actions.appendChild(btnXfer);
+        actions.appendChild(btnBurn);
+        actions.appendChild(btnSpv);
+        top.appendChild(actions);
+
+        const meta = createStyledEl('div', 'font-family:var(--mono); font-size:0.69rem; color:var(--muted); word-break:break-all;', `OutPoint: ${uco.outpoint} | Owner: ${uco.owner} | op_index: ${uco.opIndex.toString()} | lock_epoch: ${uco.challengeUntilEpoch.toString()}`);
+
+        row.appendChild(top);
+        row.appendChild(meta);
+        container.appendChild(row);
+      }
+    }
+
+    function renderDaemonPeers(peersData) {
+      const container = document.getElementById('daemonPeersContainer');
+      if (!container) return;
+      clearEl(container);
+      if (!peersData) {
+        container.appendChild(createStyledEl('div', 'font-size:0.76rem; color:var(--muted);', 'Daemon offline.'));
+        return;
+      }
+      container.appendChild(createStyledEl('div', 'font-family:var(--mono); font-size:0.74rem; color:var(--cyan); margin-bottom:0.25rem;', `Local Node: ${peersData.node_id} | P2P Port: ${peersData.p2p_port} | Connected Peers: ${peersData.peer_count}`));
+      if (!Array.isArray(peersData.peers) || peersData.peers.length === 0) {
+        container.appendChild(createStyledEl('div', 'font-size:0.75rem; color:var(--muted); padding:0.5rem; border:1px dashed var(--border); border-radius:6px;', 'No P2P peers connected yet.'));
+        return;
+      }
+      for (const peer of peersData.peers) {
+        const row = createStyledEl('div', 'display:flex; justify-content:space-between; align-items:center; gap:0.5rem; background:rgba(0,0,0,0.24); border:1px solid var(--border); border-radius:6px; padding:0.45rem 0.65rem; font-family:var(--mono); font-size:0.74rem; flex-wrap:wrap;');
+        row.appendChild(createStyledEl('span', 'color:var(--green); font-weight:600;', peer.node_id));
+        row.appendChild(createStyledEl('span', 'color:var(--text); word-break:break-all;', peer.address));
+        row.appendChild(createStyledEl('span', 'font-size:0.68rem; color:var(--muted);', peer.is_relay ? 'RELAY' : 'PEER'));
+        container.appendChild(row);
+      }
+    }
+
+    function renderDaemonMempool(mpData) {
+      const container = document.getElementById('daemonMempoolContainer');
+      if (!container) return;
+      clearEl(container);
+      if (!mpData) {
+        container.appendChild(createStyledEl('div', 'font-size:0.76rem; color:var(--muted);', 'Daemon offline.'));
+        return;
+      }
+      if (!Array.isArray(mpData.transactions) || mpData.transactions.length === 0) {
+        container.appendChild(createStyledEl('div', 'font-size:0.75rem; color:var(--muted); padding:0.5rem; border:1px dashed var(--border); border-radius:6px;', 'Mempool empty (0 pending transactions).'));
+        return;
+      }
+      for (const tx of mpData.transactions) {
+        const row = createStyledEl('div', 'display:flex; justify-content:space-between; gap:0.5rem; background:rgba(0,0,0,0.24); border:1px solid var(--border); border-radius:6px; padding:0.45rem 0.65rem; font-family:var(--mono); font-size:0.73rem; flex-wrap:wrap;');
+        row.appendChild(createStyledEl('span', 'color:var(--amber); font-weight:600;', tx.kind));
+        row.appendChild(createStyledEl('span', 'color:var(--text); word-break:break-all;', tx.txid));
+        row.appendChild(createStyledEl('span', 'color:var(--muted);', `ts:${tx.timestamp}`));
+        container.appendChild(row);
+      }
+    }
+
+    async function refreshDaemonWorkbench() {
+      if (!daemonClient.isConnected) return;
+      const results = await Promise.allSettled([
+        daemonClient.probeConnection(),
+        daemonClient.listUcos(),
+        daemonClient.getNetworkPeers(),
+        daemonClient.getMempool(),
+      ]);
+      if (results[0].status === 'fulfilled' && results[0].value.ok) {
+        renderDaemonModalDetails(results[0].value.status, false);
+      }
+      if (results[1].status === 'fulfilled') renderDaemonUcos(results[1].value);
+      if (results[2].status === 'fulfilled') renderDaemonPeers(results[2].value);
+      if (results[3].status === 'fulfilled') renderDaemonMempool(results[3].value);
+    }
+
+    function openDaemonTxForm(mode, uco) {
+      daemonTxContext = { mode, uco };
+      const panel = document.getElementById('daemonTxPanel');
+      const title = document.getElementById('daemonTxPanelTitle');
+      const meta = document.getElementById('daemonTxSelectedMeta');
+      const recipLabel = document.getElementById('daemonTxRecipientLabel');
+      const benLabel = document.getElementById('daemonTxBeneficiaryLabel');
+      const claimLabel = document.getElementById('daemonTxClaimTypeLabel');
+      const statusEl = document.getElementById('daemonTxStatus');
+      const amountInput = document.getElementById('daemonTxAmountInput');
+      if (!panel) return;
+
+      panel.style.display = 'flex';
+      title.textContent = mode === 'transfer' ? 'Sign v2 SplitTransfer in WASM' : 'Sign v2 BurnPoO Retirement in WASM';
+      meta.textContent = `Input: ${uco.outpoint} | Available: ${formatMicroUnitsToCredits(uco.microUnits)} tCO2e | Interval: [${uco.startMicroUnit.toString()}, ${uco.endMicroUnit.toString()}) | op_index: ${uco.opIndex.toString()}`;
+      recipLabel.style.display = mode === 'transfer' ? 'flex' : 'none';
+      benLabel.style.display = mode === 'burn' ? 'flex' : 'none';
+      claimLabel.style.display = mode === 'burn' ? 'flex' : 'none';
+      if (amountInput) amountInput.value = '';
+      if (statusEl) {
+        statusEl.textContent = '';
+        statusEl.style.color = 'var(--muted)';
+      }
+    }
+
+    function closeDaemonTxForm() {
+      daemonTxContext = null;
+      const panel = document.getElementById('daemonTxPanel');
+      if (panel) panel.style.display = 'none';
+    }
+
+    async function submitDaemonTxForm() {
+      const statusEl = document.getElementById('daemonTxStatus');
+      const showTxStatus = (msg, ok = false) => {
+        if (!statusEl) return;
+        statusEl.textContent = msg;
+        statusEl.style.color = ok ? 'var(--green)' : '#fca5a5';
+      };
+
+      if (!daemonTxContext || !daemonClient.lastStatus) {
+        showTxStatus('Select a UCO while connected to a daemon first.');
+        return;
+      }
+      if (!activeKey || !activeKey.secret_key) {
+        showTxStatus('Unlock or select an active identity keypair first.');
+        return;
+      }
+
+      const { mode, uco } = daemonTxContext;
+      const amountRaw = (document.getElementById('daemonTxAmountInput')?.value || '').trim();
+      let amountMicro;
+      try {
+        amountMicro = parseCreditsToMicroUnits(amountRaw);
+      } catch (err) {
+        showTxStatus(err.message);
+        return;
+      }
+      if (amountMicro <= 0n || amountMicro > uco.microUnits) {
+        showTxStatus(`Amount must be between 0.000001 and ${formatMicroUnitsToCredits(uco.microUnits)} credits.`);
+        return;
+      }
+
+      try {
+        const chainId = daemonClient.lastStatus.chainId;
+        const start = uco.startMicroUnit;
+        const splitEnd = start + amountMicro;
+        const end = uco.endMicroUnit;
+        let signed;
+
+        if (mode === 'transfer') {
+          const recipient = (document.getElementById('daemonTxRecipientInput')?.value || '').trim();
+          if (!recipient) {
+            showTxStatus('Recipient public key hex is required.');
+            return;
+          }
+          const outputs = [
+            {
+              owner: recipient,
+              start_micro_unit: start.toString(),
+              end_micro_unit: splitEnd.toString(),
+              micro_units: amountMicro.toString(),
+            },
+          ];
+          if (splitEnd < end) {
+            outputs.push({
+              owner: activeKey.pubkey,
+              start_micro_unit: splitEnd.toString(),
+              end_micro_unit: end.toString(),
+              micro_units: (end - splitEnd).toString(),
+            });
+          }
+          const raw = sign_uco_split_transfer_v2_wasm(
+            JSON.stringify({
+              chain_id: chainId,
+              inputs: [uco.outpoint],
+              input_op_indices: [uco.opIndex.toString()],
+              input_range: { start_micro_unit: start.toString(), end_micro_unit: end.toString() },
+              outputs,
+            }),
+            JSON.stringify([activeKey.secret_key])
+          );
+          signed = JSON.parse(raw);
+        } else {
+          const beneficiary = (document.getElementById('daemonTxBeneficiaryInput')?.value || '').trim();
+          const claimType = document.getElementById('daemonTxClaimTypeSelect')?.value || 'Voluntary';
+          if (!beneficiary) {
+            showTxStatus('Beneficiary statement is required.');
+            return;
+          }
+          const raw = sign_uco_burn_v2_wasm(
+            JSON.stringify({
+              chain_id: chainId,
+              input: uco.outpoint,
+              op_index: uco.opIndex.toString(),
+              start_micro_unit: start.toString(),
+              end_micro_unit: splitEnd.toString(),
+              micro_units: amountMicro.toString(),
+              beneficiary,
+              claim_type: claimType,
+              change_owner: splitEnd < end ? activeKey.pubkey : null,
+            }),
+            activeKey.secret_key
+          );
+          signed = JSON.parse(raw);
+        }
+
+        const txObj = JSON.parse(signed.tx_json);
+        const submitRes = await daemonClient.submitTransaction(txObj);
+        showTxStatus(`Submitted (${submitRes.status}): txid ${submitRes.txid.slice(0, 14)}…`, true);
+        await refreshDaemonWorkbench();
+      } catch (err) {
+        showTxStatus(err.message || String(err));
+      }
+    }
+
+    function appendSpvCard(title, ok, lines) {
+      const container = document.getElementById('daemonSpvResultContainer');
+      if (!container) return;
+      const border = ok ? 'rgba(46,204,113,0.45)' : 'rgba(239,68,68,0.45)';
+      const bg = ok ? 'rgba(46,204,113,0.09)' : 'rgba(239,68,68,0.09)';
+      const color = ok ? 'var(--green)' : '#fca5a5';
+      const card = createStyledEl('div', `border:1px solid ${border}; background:${bg}; border-radius:6px; padding:0.6rem 0.75rem; font-size:0.75rem; display:flex; flex-direction:column; gap:0.2rem;`);
+      card.appendChild(createStyledEl('strong', `color:${color};`, `${ok ? 'PASS' : 'FAIL'} — ${title}`));
+      for (const line of lines) {
+        card.appendChild(createStyledEl('div', 'font-family:var(--mono); font-size:0.71rem; color:var(--text); word-break:break-all;', line));
+      }
+      container.prepend(card);
+    }
+
+    async function loadDaemonCheckpointIntoSpv() {
+      try {
+        const note = await daemonClient.getLatestCheckpoint();
+        const chkEl = document.getElementById('daemonSpvCheckpointInput');
+        if (chkEl) chkEl.value = note;
+        await verifyCheckpointV2FromUi();
+      } catch (err) {
+        appendSpvCard('Pull Daemon Checkpoint', false, [err.message || String(err)]);
+      }
+    }
+
+    async function loadStaticMirrorFromUi() {
+      const url = (document.getElementById('daemonMirrorUrlInput')?.value || '').trim();
+      try {
+        const snap = await daemonClient.fetchStaticMirrorSnapshot(url);
+        const chkEl = document.getElementById('daemonSpvCheckpointInput');
+        if (chkEl) chkEl.value = snap.checkpointNote;
+        if (snap.manifest) {
+          const pkEl = document.getElementById('daemonSpvSeqPubInput');
+          const sigEl = document.getElementById('daemonSpvSeqSigInput');
+          if (pkEl && snap.manifest.sequencer_pubkey) pkEl.value = snap.manifest.sequencer_pubkey;
+          if (sigEl && snap.manifest.sequencer_sig) sigEl.value = snap.manifest.sequencer_sig;
+        }
+        await verifyCheckpointV2FromUi();
+        if (snap.otsBytes) {
+          const otsRes = await runInWorker('VERIFY_OTS_PROOF', {
+            otsBytes: snap.otsBytes,
+            targetBytes: new TextEncoder().encode(snap.checkpointNote),
+          });
+          appendSpvCard('OpenTimestamps SHA-256 Check', Boolean(otsRes.digest_matches), [
+            `attested: ${otsRes.attested_sha256}`,
+            `actual:   ${otsRes.actual_sha256}`,
+            `btc_blocks: ${(otsRes.bitcoin_blocks || []).join(', ') || 'pending'}`,
+          ]);
+        }
+      } catch (err) {
+        appendSpvCard('Static Mirror Load', false, [err.message || String(err)]);
+      }
+    }
+
+    async function verifyCheckpointV2FromUi() {
+      const headerInput = document.getElementById('daemonSpvCheckpointInput')?.value || '';
+      const sequencerPubkeyHex = document.getElementById('daemonSpvSeqPubInput')?.value || '';
+      const sequencerSigHex = document.getElementById('daemonSpvSeqSigInput')?.value || '';
+      try {
+        const res = await runInWorker('VERIFY_CHECKPOINT_V2', {
+          headerInput,
+          sequencerPubkeyHex,
+          sequencerSigHex,
+        });
+        const rootEl = document.getElementById('daemonSpvExpectedRootInput');
+        const typeEl = document.getElementById('daemonSpvProofType');
+        if (rootEl && res.uco_state_root && res.poo_archive_root) {
+          rootEl.value = typeEl && typeEl.value === 'poo' ? res.poo_archive_root : res.uco_state_root;
+        }
+        appendSpvCard(
+          res.sig_verified ? 'CheckpointHeaderV2 + Sequencer Sig' : 'CheckpointHeaderV2 Structure (Sig Unchecked)',
+          Boolean(res.valid),
+          [
+            `chain_id: ${res.chain_id}`,
+            `tree_size: ${res.tree_size} (${res.byte_size} bytes)`,
+            `events_root: ${res.events_root}`,
+            `uco_state_root: ${res.uco_state_root}`,
+            `poo_archive_root: ${res.poo_archive_root}`,
+            ...(res.sig_error ? [`sig_error: ${res.sig_error}`] : []),
+          ]
+        );
+        return res;
+      } catch (err) {
+        appendSpvCard('CheckpointHeaderV2 Verification', false, [err.message || String(err)]);
+        return null;
+      }
+    }
+
+    async function verifySpvProofFromUi() {
+      const proofType = document.getElementById('daemonSpvProofType')?.value || 'uco';
+      const proofJson = document.getElementById('daemonSpvProofJsonInput')?.value || '';
+      const expectedRootHex = (document.getElementById('daemonSpvExpectedRootInput')?.value || '').trim();
+      try {
+        const action = proofType === 'poo' ? 'VERIFY_POO_SPV' : 'VERIFY_UCO_SPV';
+        const res = await runInWorker(action, { proofJson, expectedRootHex });
+        if (proofType === 'poo') {
+          appendSpvCard('O(log R) PoO Permanent Retirement Proof', Boolean(res.valid), [
+            `consumed: ${res.consumed_outpoint}`,
+            `project: ${res.project_id} (${res.vintage_year})`,
+            `amount: ${formatMicroUnitsToCredits(res.micro_units)} tCO2e [${res.start_micro_unit}, ${res.end_micro_unit})`,
+            `beneficiary: ${res.beneficiary} (${res.claim_type})`,
+          ]);
+        } else {
+          appendSpvCard('O(log M) UCO Unspentness SPV Proof', Boolean(res.valid), [
+            `outpoint: ${res.outpoint}`,
+            `project: ${res.project_id} (${res.vintage_year})`,
+            `amount: ${formatMicroUnitsToCredits(res.micro_units)} tCO2e [${res.start_micro_unit}, ${res.end_micro_unit})`,
+            `owner: ${res.owner}`,
+          ]);
+        }
+        return res;
+      } catch (err) {
+        appendSpvCard('SPV Proof Verification', false, [err.message || String(err)]);
+        return null;
+      }
+    }
+
+    async function verifyC2spFromUi() {
+      const checkpointNote = document.getElementById('daemonSpvCheckpointInput')?.value || '';
+      const witnessPubkeys = document.getElementById('daemonSpvWitnessKeysInput')?.value || '';
+      const quorumK = Number(document.getElementById('daemonSpvQuorumKInput')?.value || 1);
+      try {
+        const res = await runInWorker('VERIFY_C2SP_COSIG', {
+          checkpointNote,
+          cosigLines: [],
+          witnessPubkeys,
+          quorumK,
+        });
+        appendSpvCard('C2SP Witness Quorum Verification', Boolean(res.valid), [
+          `verified_count: ${res.verified_count} / threshold: ${res.threshold}`,
+          ...(res.error ? [`error: ${res.error}`] : []),
+        ]);
+        return res;
+      } catch (err) {
+        appendSpvCard('C2SP Witness Verification', false, [err.message || String(err)]);
+        return null;
+      }
+    }
+
+    async function verifyDaemonSpvOutpoint(outpoint) {
+      switchDaemonTab('spv');
+      try {
+        const [note, spvProof] = await Promise.all([
+          daemonClient.getLatestCheckpoint(),
+          daemonClient.getSpvProof(outpoint),
+        ]);
+        const chkEl = document.getElementById('daemonSpvCheckpointInput');
+        const proofEl = document.getElementById('daemonSpvProofJsonInput');
+        const typeEl = document.getElementById('daemonSpvProofType');
+        if (chkEl) chkEl.value = note;
+        if (proofEl) proofEl.value = JSON.stringify(spvProof, null, 2);
+        if (typeEl) typeEl.value = 'uco';
+
+        const chkRes = await verifyCheckpointV2FromUi();
+        if (chkRes && chkRes.uco_state_root) {
+          const rootEl = document.getElementById('daemonSpvExpectedRootInput');
+          if (rootEl) rootEl.value = chkRes.uco_state_root;
+          await verifySpvProofFromUi();
+        }
+      } catch (err) {
+        appendSpvCard(`SPV Fetch (${outpoint})`, false, [err.message || String(err)]);
+      }
     }
 
     function openDaemonModal() {
@@ -3824,10 +4377,25 @@
     }
 
     function closeDaemonModal() {
+      closeDaemonWs();
       const m = document.getElementById('modalDaemon');
       if (m) m.classList.remove('show');
     }
 
+    window.addEventListener('beforeunload', closeDaemonWs);
+
     window.openDaemonModal = openDaemonModal;
     window.closeDaemonModal = closeDaemonModal;
     window.probeDaemonStatus = probeDaemonStatus;
+    window.applyDaemonConnectionSettings = applyDaemonConnectionSettings;
+    window.switchDaemonTab = switchDaemonTab;
+    window.refreshDaemonWorkbench = refreshDaemonWorkbench;
+    window.openDaemonTxForm = openDaemonTxForm;
+    window.closeDaemonTxForm = closeDaemonTxForm;
+    window.submitDaemonTxForm = submitDaemonTxForm;
+    window.verifyDaemonSpvOutpoint = verifyDaemonSpvOutpoint;
+    window.loadDaemonCheckpointIntoSpv = loadDaemonCheckpointIntoSpv;
+    window.loadStaticMirrorFromUi = loadStaticMirrorFromUi;
+    window.verifyCheckpointV2FromUi = verifyCheckpointV2FromUi;
+    window.verifySpvProofFromUi = verifySpvProofFromUi;
+    window.verifyC2spFromUi = verifyC2spFromUi;

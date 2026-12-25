@@ -536,6 +536,94 @@ export function sign_transfer_intent_wasm(params_json, secret_key_hex) {
 }
 
 /**
+ * Signs a v2 `UcoTransaction::Burn` (Proof-of-Offset retirement) in client-side WebAssembly.
+ * @param {string} params_json
+ * @param {string} owner_secret_hex
+ * @returns {string}
+ */
+export function sign_uco_burn_v2_wasm(params_json, owner_secret_hex) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        const ptr0 = passStringToWasm0(params_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(owner_secret_hex, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.sign_uco_burn_v2_wasm(ptr0, len0, ptr1, len1);
+        var ptr3 = ret[0];
+        var len3 = ret[1];
+        if (ret[3]) {
+            ptr3 = 0; len3 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred4_0 = ptr3;
+        deferred4_1 = len3;
+        return getStringFromWasm0(ptr3, len3);
+    } finally {
+        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+    }
+}
+
+/**
+ * Signs a v2 `UcoTransaction::Mint` in client-side WebAssembly using decimal-string `u64` amounts.
+ * @param {string} params_json
+ * @param {string} vvb_secret_hex
+ * @returns {string}
+ */
+export function sign_uco_mint_v2_wasm(params_json, vvb_secret_hex) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        const ptr0 = passStringToWasm0(params_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(vvb_secret_hex, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.sign_uco_mint_v2_wasm(ptr0, len0, ptr1, len1);
+        var ptr3 = ret[0];
+        var len3 = ret[1];
+        if (ret[3]) {
+            ptr3 = 0; len3 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred4_0 = ptr3;
+        deferred4_1 = len3;
+        return getStringFromWasm0(ptr3, len3);
+    } finally {
+        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+    }
+}
+
+/**
+ * Signs a v2 `UcoTransaction::SplitTransfer` in client-side WebAssembly with strict
+ * decimal-string `u64` safety and serial interval partition validation.
+ * @param {string} params_json
+ * @param {string} owner_secret_keys_json
+ * @returns {string}
+ */
+export function sign_uco_split_transfer_v2_wasm(params_json, owner_secret_keys_json) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        const ptr0 = passStringToWasm0(params_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(owner_secret_keys_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.sign_uco_split_transfer_v2_wasm(ptr0, len0, ptr1, len1);
+        var ptr3 = ret[0];
+        var len3 = ret[1];
+        if (ret[3]) {
+            ptr3 = 0; len3 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred4_0 = ptr3;
+        deferred4_1 = len3;
+        return getStringFromWasm0(ptr3, len3);
+    } finally {
+        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+    }
+}
+
+/**
  * Simulates applying a proposed event against the current replayed event log.
  * Returns whether the event is valid, the projected canonical line, and new supply metrics.
  * @param {string} events_jsonl
@@ -566,6 +654,39 @@ export function simulate_apply_wasm(events_jsonl, event_json) {
 }
 
 /**
+ * Verifies a C2SP `tlog-cosignature` k-of-n witness quorum over a checkpoint note.
+ * @param {string} checkpoint_note_text
+ * @param {string} cosig_lines_json
+ * @param {string} witness_pubkeys_json
+ * @param {number} quorum_k
+ * @returns {string}
+ */
+export function verify_c2sp_cosig_wasm(checkpoint_note_text, cosig_lines_json, witness_pubkeys_json, quorum_k) {
+    let deferred5_0;
+    let deferred5_1;
+    try {
+        const ptr0 = passStringToWasm0(checkpoint_note_text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(cosig_lines_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passStringToWasm0(witness_pubkeys_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len2 = WASM_VECTOR_LEN;
+        const ret = wasm.verify_c2sp_cosig_wasm(ptr0, len0, ptr1, len1, ptr2, len2, quorum_k);
+        var ptr4 = ret[0];
+        var len4 = ret[1];
+        if (ret[3]) {
+            ptr4 = 0; len4 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred5_0 = ptr4;
+        deferred5_1 = len4;
+        return getStringFromWasm0(ptr4, len4);
+    } finally {
+        wasm.__wbindgen_free(deferred5_0, deferred5_1, 1);
+    }
+}
+
+/**
  * In-browser checkpoint verifier (RFC-005 §3.7):
  * Verifies strict Ed25519 detached signature under the authorized sequencer public key.
  * @param {string} checkpoint_json
@@ -582,6 +703,39 @@ export function verify_checkpoint(checkpoint_json, sequencer_pubkey_hex) {
         throw takeFromExternrefTable0(ret[1]);
     }
     return ret[0] !== 0;
+}
+
+/**
+ * Parses and optionally signature-verifies a 178-byte 3-root `CheckpointHeaderV2`
+ * supplied as a 4-line note, `checkpoints/<N>.json`, or raw hex.
+ * @param {string} header_json_or_note
+ * @param {string} sequencer_pubkey_hex
+ * @param {string} sequencer_sig_hex
+ * @returns {string}
+ */
+export function verify_checkpoint_header_v2_wasm(header_json_or_note, sequencer_pubkey_hex, sequencer_sig_hex) {
+    let deferred5_0;
+    let deferred5_1;
+    try {
+        const ptr0 = passStringToWasm0(header_json_or_note, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(sequencer_pubkey_hex, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passStringToWasm0(sequencer_sig_hex, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len2 = WASM_VECTOR_LEN;
+        const ret = wasm.verify_checkpoint_header_v2_wasm(ptr0, len0, ptr1, len1, ptr2, len2);
+        var ptr4 = ret[0];
+        var len4 = ret[1];
+        if (ret[3]) {
+            ptr4 = 0; len4 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred5_0 = ptr4;
+        deferred5_1 = len4;
+        return getStringFromWasm0(ptr4, len4);
+    } finally {
+        wasm.__wbindgen_free(deferred5_0, deferred5_1, 1);
+    }
 }
 
 /**
@@ -630,6 +784,64 @@ export function verify_ots_wasm(ots_bytes, target_bytes) {
         const ptr1 = passArray8ToWasm0(target_bytes, wasm.__wbindgen_malloc);
         const len1 = WASM_VECTOR_LEN;
         const ret = wasm.verify_ots_wasm(ptr0, len0, ptr1, len1);
+        var ptr3 = ret[0];
+        var len3 = ret[1];
+        if (ret[3]) {
+            ptr3 = 0; len3 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred4_0 = ptr3;
+        deferred4_1 = len3;
+        return getStringFromWasm0(ptr3, len3);
+    } finally {
+        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+    }
+}
+
+/**
+ * Verifies an O(log R) `PooRetirementSpvProof` against `expected_poo_archive_root_hex`.
+ * @param {string} proof_json
+ * @param {string} expected_poo_archive_root_hex
+ * @returns {string}
+ */
+export function verify_poo_spv_wasm(proof_json, expected_poo_archive_root_hex) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        const ptr0 = passStringToWasm0(proof_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(expected_poo_archive_root_hex, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.verify_poo_spv_wasm(ptr0, len0, ptr1, len1);
+        var ptr3 = ret[0];
+        var len3 = ret[1];
+        if (ret[3]) {
+            ptr3 = 0; len3 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred4_0 = ptr3;
+        deferred4_1 = len3;
+        return getStringFromWasm0(ptr3, len3);
+    } finally {
+        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+    }
+}
+
+/**
+ * Verifies an O(log M) `UcoUnspentSpvProof` against `expected_uco_state_root_hex`.
+ * @param {string} proof_json
+ * @param {string} expected_uco_state_root_hex
+ * @returns {string}
+ */
+export function verify_uco_unspent_spv_wasm(proof_json, expected_uco_state_root_hex) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        const ptr0 = passStringToWasm0(proof_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(expected_uco_state_root_hex, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.verify_uco_unspent_spv_wasm(ptr0, len0, ptr1, len1);
         var ptr3 = ret[0];
         var len3 = ret[1];
         if (ret[3]) {

@@ -1,1 +1,2 @@
-*
+# Allow all — wasm-pack default overridden
+!*

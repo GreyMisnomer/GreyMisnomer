@@ -105,16 +105,43 @@ export function sign_mint_intent_wasm(params_json: string, vvb_secret_key_hex: s
 export function sign_transfer_intent_wasm(params_json: string, secret_key_hex: string): string;
 
 /**
+ * Signs a v2 `UcoTransaction::Burn` (Proof-of-Offset retirement) in client-side WebAssembly.
+ */
+export function sign_uco_burn_v2_wasm(params_json: string, owner_secret_hex: string): string;
+
+/**
+ * Signs a v2 `UcoTransaction::Mint` in client-side WebAssembly using decimal-string `u64` amounts.
+ */
+export function sign_uco_mint_v2_wasm(params_json: string, vvb_secret_hex: string): string;
+
+/**
+ * Signs a v2 `UcoTransaction::SplitTransfer` in client-side WebAssembly with strict
+ * decimal-string `u64` safety and serial interval partition validation.
+ */
+export function sign_uco_split_transfer_v2_wasm(params_json: string, owner_secret_keys_json: string): string;
+
+/**
  * Simulates applying a proposed event against the current replayed event log.
  * Returns whether the event is valid, the projected canonical line, and new supply metrics.
  */
 export function simulate_apply_wasm(events_jsonl: string, event_json: string): string;
 
 /**
+ * Verifies a C2SP `tlog-cosignature` k-of-n witness quorum over a checkpoint note.
+ */
+export function verify_c2sp_cosig_wasm(checkpoint_note_text: string, cosig_lines_json: string, witness_pubkeys_json: string, quorum_k: number): string;
+
+/**
  * In-browser checkpoint verifier (RFC-005 §3.7):
  * Verifies strict Ed25519 detached signature under the authorized sequencer public key.
  */
 export function verify_checkpoint(checkpoint_json: string, sequencer_pubkey_hex: string): boolean;
+
+/**
+ * Parses and optionally signature-verifies a 178-byte 3-root `CheckpointHeaderV2`
+ * supplied as a 4-line note, `checkpoints/<N>.json`, or raw hex.
+ */
+export function verify_checkpoint_header_v2_wasm(header_json_or_note: string, sequencer_pubkey_hex: string, sequencer_sig_hex: string): string;
 
 /**
  * Verify that a specific MRV record is included in a commitment.
@@ -126,6 +153,16 @@ export function verify_inclusion(records_json: string, index: number, root_hex: 
  * (`OtsProofReport`: `attested_sha256`, `actual_sha256`, `digest_matches`, `bitcoin_blocks`, `pending_calendars`).
  */
 export function verify_ots_wasm(ots_bytes: Uint8Array, target_bytes: Uint8Array): string;
+
+/**
+ * Verifies an O(log R) `PooRetirementSpvProof` against `expected_poo_archive_root_hex`.
+ */
+export function verify_poo_spv_wasm(proof_json: string, expected_poo_archive_root_hex: string): string;
+
+/**
+ * Verifies an O(log M) `UcoUnspentSpvProof` against `expected_uco_state_root_hex`.
+ */
+export function verify_uco_unspent_spv_wasm(proof_json: string, expected_uco_state_root_hex: string): string;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
@@ -140,10 +177,17 @@ export interface InitOutput {
     readonly sign_burn_intent_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly sign_mint_intent_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly sign_transfer_intent_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly sign_uco_burn_v2_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly sign_uco_mint_v2_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly sign_uco_split_transfer_v2_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly simulate_apply_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly verify_c2sp_cosig_wasm: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly verify_checkpoint: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly verify_checkpoint_header_v2_wasm: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly verify_inclusion: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly verify_ots_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly verify_poo_spv_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly verify_uco_unspent_spv_wasm: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly wasmregistry_authority: (a: number) => [number, number];
     readonly wasmregistry_batch_state: (a: number, b: number, c: number) => [number, number, number, number];
     readonly wasmregistry_burn: (a: number, b: number, c: number) => [number, number, number, number];

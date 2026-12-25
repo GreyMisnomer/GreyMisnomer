@@ -1269,6 +1269,655 @@ pub fn verify_ots_wasm(ots_bytes: &[u8], target_bytes: &[u8]) -> Result<String, 
     serde_json::to_string(&report).map_err(js_err)
 }
 
+// ── RFC-009 (Stage 4.9): v2 UCO Signing & 3-Root SPV / C2SP Verification ────
+
+fn parse_u64_decimal_str(raw: &str, field: &str, max_val: u64) -> Result<u64, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!(
+            "Field '{field}' must be an unsigned base-10 integer string, got '{raw}'"
+        ));
+    }
+    let val = trimmed
+        .parse::<u64>()
+        .map_err(|e| format!("Field '{field}' overflows u64: {e}"))?;
+    if val > max_val {
+        return Err(format!(
+            "Field '{field}' ({val}) exceeds maximum allowed ({max_val})"
+        ));
+    }
+    Ok(val)
+}
+
+fn parse_hex32_str(raw: &str, field: &str) -> Result<[u8; 32], JsValue> {
+    let trimmed = raw.trim();
+    let mut out = [0u8; 32];
+    hex::decode_to_slice(trimmed, &mut out)
+        .map_err(|e| js_err(format!("Invalid 32-byte hex for '{field}': {e}")))?;
+    Ok(out)
+}
+
+fn parse_hex64_str(raw: &str, field: &str) -> Result<[u8; 64], JsValue> {
+    let trimmed = raw.trim();
+    let mut out = [0u8; 64];
+    hex::decode_to_slice(trimmed, &mut out)
+        .map_err(|e| js_err(format!("Invalid 64-byte hex for '{field}': {e}")))?;
+    Ok(out)
+}
+
+fn parse_outpoint_str(raw: &str) -> Result<grey_misnomer_core::uco::OutPoint, JsValue> {
+    raw.trim()
+        .parse::<grey_misnomer_core::uco::OutPoint>()
+        .map_err(|_| {
+            js_err(format!(
+                "Invalid OutPoint '{raw}' (expected <64-hex>:<vout>)"
+            ))
+        })
+}
+
+#[derive(Deserialize)]
+struct UcoMintV2Input {
+    chain_id: String,
+    project_id: String,
+    batch_id: String,
+    vintage_year: u16,
+    micro_units: String,
+    initial_owner: String,
+    methodology_hash: String,
+    mrv_data_root: String,
+    #[serde(default)]
+    mrv_blob_mirrors: Vec<String>,
+    #[serde(default = "default_zero_str")]
+    challenge_window_epochs: String,
+}
+
+fn default_zero_str() -> String {
+    "0".to_string()
+}
+
+#[derive(Deserialize)]
+struct UcoTransferOutputV2Input {
+    owner: String,
+    start_micro_unit: String,
+    end_micro_unit: String,
+    micro_units: String,
+    #[serde(default)]
+    locked_escrow_program: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct UcoRangeV2Input {
+    start_micro_unit: String,
+    end_micro_unit: String,
+}
+
+#[derive(Deserialize)]
+struct UcoSplitTransferV2Input {
+    chain_id: String,
+    inputs: Vec<String>,
+    input_op_indices: Vec<String>,
+    outputs: Vec<UcoTransferOutputV2Input>,
+    #[serde(default)]
+    input_range: Option<UcoRangeV2Input>,
+}
+
+#[derive(Deserialize)]
+struct UcoBurnV2Input {
+    chain_id: String,
+    input: String,
+    op_index: String,
+    start_micro_unit: String,
+    end_micro_unit: String,
+    micro_units: String,
+    beneficiary: String,
+    claim_type: String,
+    #[serde(default)]
+    change_owner: Option<String>,
+}
+
+#[derive(Serialize)]
+struct SignedUcoTxV2Result {
+    tx_json: String,
+    txid: String,
+    signers: Vec<String>,
+}
+
+/// Signs a v2 `UcoTransaction::Mint` in client-side WebAssembly using decimal-string `u64` amounts.
+#[wasm_bindgen]
+pub fn sign_uco_mint_v2_wasm(params_json: &str, vvb_secret_hex: &str) -> Result<String, JsValue> {
+    use grey_misnomer_core::uco::MAX_UCO_MICRO_UNITS;
+    use grey_misnomer_core::uco_engine::{UcoMintTx, UcoTransaction};
+
+    let input: UcoMintV2Input = serde_json::from_str(params_json)
+        .map_err(|e| js_err(format!("Invalid UCO Mint JSON: {e}")))?;
+    let chain_id = parse_hex32_str(&input.chain_id, "chain_id")?;
+    let methodology_hash = parse_hex32_str(&input.methodology_hash, "methodology_hash")?;
+    let mrv_data_root = parse_hex32_str(&input.mrv_data_root, "mrv_data_root")?;
+    let initial_owner = PubKey::from_hex(input.initial_owner.trim()).map_err(js_err)?;
+    let micro_units = parse_u64_decimal_str(&input.micro_units, "micro_units", MAX_UCO_MICRO_UNITS)
+        .map_err(js_err)?;
+    if micro_units == 0 {
+        return Err(js_err("micro_units must be greater than 0"));
+    }
+    let challenge_window_epochs = parse_u64_decimal_str(
+        &input.challenge_window_epochs,
+        "challenge_window_epochs",
+        u64::MAX,
+    )
+    .map_err(js_err)?;
+
+    let vvb_kp = Keypair::from_hex(vvb_secret_hex.trim()).map_err(js_err)?;
+    let mut tx = UcoMintTx {
+        project_id: input.project_id,
+        batch_id: input.batch_id,
+        vintage_year: input.vintage_year,
+        micro_units,
+        initial_owner,
+        methodology_hash,
+        mrv_data_root,
+        mrv_blob_mirrors: input.mrv_blob_mirrors,
+        challenge_window_epochs,
+        vvb_signatures: Vec::new(),
+    };
+    let preimage = tx.signing_preimage(&chain_id);
+    let sig = vvb_kp.sign(&preimage);
+    tx.vvb_signatures.push((vvb_kp.pubkey(), sig));
+    let txid = tx.txid(&chain_id);
+    let tx_json = serde_json::to_string(&UcoTransaction::Mint(tx)).map_err(js_err)?;
+
+    serde_json::to_string(&SignedUcoTxV2Result {
+        tx_json,
+        txid: hex::encode(txid),
+        signers: vec![vvb_kp.pubkey().to_hex()],
+    })
+    .map_err(js_err)
+}
+
+/// Signs a v2 `UcoTransaction::SplitTransfer` in client-side WebAssembly with strict
+/// decimal-string `u64` safety and serial interval partition validation.
+#[wasm_bindgen]
+pub fn sign_uco_split_transfer_v2_wasm(
+    params_json: &str,
+    owner_secret_keys_json: &str,
+) -> Result<String, JsValue> {
+    use grey_misnomer_core::uco::{MAX_TX_OUTPUTS, MAX_UCO_MICRO_UNITS};
+    use grey_misnomer_core::uco_engine::{
+        UcoSplitTransferTx, UcoTransaction, UcoTransferOutputSpec,
+    };
+
+    let input: UcoSplitTransferV2Input = serde_json::from_str(params_json)
+        .map_err(|e| js_err(format!("Invalid UCO SplitTransfer JSON: {e}")))?;
+    let owner_secrets: Vec<String> = serde_json::from_str(owner_secret_keys_json)
+        .map_err(|e| js_err(format!("Invalid owner_secret_keys_json array: {e}")))?;
+
+    let chain_id = parse_hex32_str(&input.chain_id, "chain_id")?;
+    if input.inputs.is_empty() {
+        return Err(js_err("SplitTransfer requires at least one input OutPoint"));
+    }
+    if input.inputs.len() != owner_secrets.len() {
+        return Err(js_err(format!(
+            "Expected {} owner secret keys for {} inputs, got {}",
+            input.inputs.len(),
+            input.inputs.len(),
+            owner_secrets.len()
+        )));
+    }
+    if input.inputs.len() != input.input_op_indices.len() {
+        return Err(js_err(
+            "inputs and input_op_indices arrays must have identical length",
+        ));
+    }
+    if input.outputs.is_empty() || input.outputs.len() > MAX_TX_OUTPUTS {
+        return Err(js_err(format!(
+            "Output count {} must be between 1 and {MAX_TX_OUTPUTS}",
+            input.outputs.len()
+        )));
+    }
+
+    let mut inputs = Vec::with_capacity(input.inputs.len());
+    for raw_op in &input.inputs {
+        inputs.push(parse_outpoint_str(raw_op)?);
+    }
+
+    let mut input_op_indices = Vec::with_capacity(input.input_op_indices.len());
+    for raw_idx in &input.input_op_indices {
+        input_op_indices
+            .push(parse_u64_decimal_str(raw_idx, "input_op_index", u64::MAX).map_err(js_err)?);
+    }
+
+    let mut outputs = Vec::with_capacity(input.outputs.len());
+    let mut intervals: Vec<(u64, u64)> = Vec::with_capacity(input.outputs.len());
+    for (idx, o) in input.outputs.iter().enumerate() {
+        let owner = PubKey::from_hex(o.owner.trim()).map_err(js_err)?;
+        let start = parse_u64_decimal_str(
+            &o.start_micro_unit,
+            &format!("outputs[{idx}].start_micro_unit"),
+            MAX_UCO_MICRO_UNITS,
+        )
+        .map_err(js_err)?;
+        let end = parse_u64_decimal_str(
+            &o.end_micro_unit,
+            &format!("outputs[{idx}].end_micro_unit"),
+            MAX_UCO_MICRO_UNITS,
+        )
+        .map_err(js_err)?;
+        let micro_units = parse_u64_decimal_str(
+            &o.micro_units,
+            &format!("outputs[{idx}].micro_units"),
+            MAX_UCO_MICRO_UNITS,
+        )
+        .map_err(js_err)?;
+        if start >= end || micro_units == 0 || (end - start) != micro_units {
+            return Err(js_err(format!(
+                "Invalid serial interval [{start}, {end}) with micro_units={micro_units} on output {idx}"
+            )));
+        }
+        intervals.push((start, end));
+        outputs.push(UcoTransferOutputSpec {
+            owner,
+            start_micro_unit: start,
+            end_micro_unit: end,
+            micro_units,
+            locked_escrow_program: o.locked_escrow_program.clone(),
+        });
+    }
+
+    // Check pairwise disjointness of output intervals
+    let mut sorted = intervals;
+    sorted.sort_unstable();
+    for pair in sorted.windows(2) {
+        if pair[0].1 > pair[1].0 {
+            return Err(js_err(format!(
+                "Overlapping output serial intervals: [{}, {}) and [{}, {})",
+                pair[0].0, pair[0].1, pair[1].0, pair[1].1
+            )));
+        }
+    }
+
+    // When caller supplies the single input's serial interval, verify exact contiguous partition
+    if let Some(ref ir) = input.input_range {
+        if inputs.len() == 1 {
+            let expected_start = parse_u64_decimal_str(
+                &ir.start_micro_unit,
+                "input_range.start_micro_unit",
+                MAX_UCO_MICRO_UNITS,
+            )
+            .map_err(js_err)?;
+            let expected_end = parse_u64_decimal_str(
+                &ir.end_micro_unit,
+                "input_range.end_micro_unit",
+                MAX_UCO_MICRO_UNITS,
+            )
+            .map_err(js_err)?;
+            if sorted.first().map(|x| x.0) != Some(expected_start)
+                || sorted.last().map(|x| x.1) != Some(expected_end)
+            {
+                return Err(js_err(format!(
+                    "Outputs must cover exact input interval [{expected_start}, {expected_end})"
+                )));
+            }
+            for pair in sorted.windows(2) {
+                if pair[0].1 != pair[1].0 {
+                    return Err(js_err(format!(
+                        "Gap in output serial partition between {} and {}",
+                        pair[0].1, pair[1].0
+                    )));
+                }
+            }
+        }
+    }
+
+    let mut tx = UcoSplitTransferTx {
+        inputs,
+        outputs,
+        input_signatures: Vec::with_capacity(owner_secrets.len()),
+    };
+    let preimage = tx.signing_preimage(&chain_id, &input_op_indices);
+    let mut signers = Vec::with_capacity(owner_secrets.len());
+    for sk_hex in &owner_secrets {
+        let kp = Keypair::from_hex(sk_hex.trim()).map_err(js_err)?;
+        tx.input_signatures.push(kp.sign(&preimage));
+        signers.push(kp.pubkey().to_hex());
+    }
+
+    let txid = tx.txid(&chain_id, &input_op_indices);
+    let tx_json = serde_json::to_string(&UcoTransaction::SplitTransfer(tx)).map_err(js_err)?;
+
+    serde_json::to_string(&SignedUcoTxV2Result {
+        tx_json,
+        txid: hex::encode(txid),
+        signers,
+    })
+    .map_err(js_err)
+}
+
+/// Signs a v2 `UcoTransaction::Burn` (Proof-of-Offset retirement) in client-side WebAssembly.
+#[wasm_bindgen]
+pub fn sign_uco_burn_v2_wasm(params_json: &str, owner_secret_hex: &str) -> Result<String, JsValue> {
+    use grey_misnomer_core::uco::{PoOClaimType, MAX_UCO_MICRO_UNITS};
+    use grey_misnomer_core::uco_engine::{UcoBurnTx, UcoTransaction};
+
+    let input: UcoBurnV2Input = serde_json::from_str(params_json)
+        .map_err(|e| js_err(format!("Invalid UCO Burn JSON: {e}")))?;
+    let chain_id = parse_hex32_str(&input.chain_id, "chain_id")?;
+    let outpoint = parse_outpoint_str(&input.input)?;
+    let op_index = parse_u64_decimal_str(&input.op_index, "op_index", u64::MAX).map_err(js_err)?;
+    let start = parse_u64_decimal_str(
+        &input.start_micro_unit,
+        "start_micro_unit",
+        MAX_UCO_MICRO_UNITS,
+    )
+    .map_err(js_err)?;
+    let end = parse_u64_decimal_str(&input.end_micro_unit, "end_micro_unit", MAX_UCO_MICRO_UNITS)
+        .map_err(js_err)?;
+    let micro_units = parse_u64_decimal_str(&input.micro_units, "micro_units", MAX_UCO_MICRO_UNITS)
+        .map_err(js_err)?;
+    if start >= end || micro_units == 0 || (end - start) != micro_units {
+        return Err(js_err(format!(
+            "Invalid burn serial interval [{start}, {end}) with micro_units={micro_units}"
+        )));
+    }
+    if input.beneficiary.trim().is_empty() {
+        return Err(js_err("beneficiary must not be empty"));
+    }
+
+    let claim_type = match input.claim_type.trim() {
+        "Voluntary" | "voluntary" => PoOClaimType::Voluntary,
+        "Compliance" | "compliance" => PoOClaimType::Compliance,
+        "NetZero" | "net_zero" | "CorporateNetZero" => PoOClaimType::NetZero,
+        "Cancellation" | "cancellation" => PoOClaimType::Cancellation,
+        other => {
+            return Err(js_err(format!(
+                "Invalid claim_type '{other}': expected Voluntary, Compliance, NetZero, or Cancellation"
+            )))
+        }
+    };
+
+    let change_owner = match input.change_owner {
+        Some(ref s) if !s.trim().is_empty() => Some(PubKey::from_hex(s.trim()).map_err(js_err)?),
+        _ => None,
+    };
+
+    let kp = Keypair::from_hex(owner_secret_hex.trim()).map_err(js_err)?;
+    let mut tx = UcoBurnTx {
+        input: outpoint,
+        start_micro_unit: start,
+        end_micro_unit: end,
+        micro_units,
+        beneficiary: input.beneficiary.trim().to_string(),
+        claim_type,
+        owner_sig: grey_misnomer_core::auth::Signature::from_bytes([0u8; 64]),
+        change_owner,
+    };
+    let preimage = tx.signing_preimage(&chain_id, op_index);
+    tx.owner_sig = kp.sign(&preimage);
+    let txid = tx.txid(&chain_id, op_index);
+    let tx_json = serde_json::to_string(&UcoTransaction::Burn(tx)).map_err(js_err)?;
+
+    serde_json::to_string(&SignedUcoTxV2Result {
+        tx_json,
+        txid: hex::encode(txid),
+        signers: vec![kp.pubkey().to_hex()],
+    })
+    .map_err(js_err)
+}
+
+fn decode_checkpoint_header_v2_input(
+    input: &str,
+) -> Result<
+    (
+        grey_misnomer_core::header::CheckpointHeaderV2,
+        Option<String>,
+        Option<String>,
+    ),
+    JsValue,
+> {
+    use grey_misnomer_core::header::CheckpointHeaderV2;
+
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err(js_err("Empty checkpoint header input"));
+    }
+
+    // 1. JSON format (checkpoints/<N>.json)
+    if trimmed.starts_with('{') {
+        let val: serde_json::Value = serde_json::from_str(trimmed)
+            .map_err(|e| js_err(format!("Invalid checkpoint JSON: {e}")))?;
+        let embedded_pk = val
+            .get("sequencer_pubkey")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let embedded_sig = val
+            .get("sequencer_sig")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let header_hex = val
+            .get("header_v2_hex")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| js_err("Checkpoint JSON missing 'header_v2_hex' field"))?;
+        let raw = hex::decode(header_hex.trim())
+            .map_err(|e| js_err(format!("Invalid header_v2_hex: {e}")))?;
+        let arr: &[u8; CheckpointHeaderV2::BYTE_SIZE] = raw
+            .as_slice()
+            .try_into()
+            .map_err(|_| js_err("header_v2_hex must decode to exactly 178 bytes"))?;
+        let header = CheckpointHeaderV2::from_canonical_bytes(arr).map_err(js_err)?;
+        return Ok((header, embedded_pk, embedded_sig));
+    }
+
+    // 2. Canonical 4-line note text (`greymisnomer/v2\n<tree_size>\n<events_root>\n<header_hex>`)
+    if trimmed.lines().count() >= 4 {
+        let hex_line = trimmed
+            .lines()
+            .nth(3)
+            .ok_or_else(|| js_err("Missing line 4 header hex in checkpoint note"))?
+            .trim();
+        let raw = hex::decode(hex_line)
+            .map_err(|e| js_err(format!("Invalid line 4 header hex in checkpoint note: {e}")))?;
+        let arr: &[u8; CheckpointHeaderV2::BYTE_SIZE] = raw
+            .as_slice()
+            .try_into()
+            .map_err(|_| js_err("Line 4 header must decode to exactly 178 bytes"))?;
+        let header = CheckpointHeaderV2::from_canonical_bytes(arr).map_err(js_err)?;
+        return Ok((header, None, None));
+    }
+
+    // 3. Raw 178-byte hex string
+    let raw = hex::decode(trimmed).map_err(|e| {
+        js_err(format!(
+            "Input is neither JSON, 4-line note, nor valid hex: {e}"
+        ))
+    })?;
+    let arr: &[u8; CheckpointHeaderV2::BYTE_SIZE] = raw
+        .as_slice()
+        .try_into()
+        .map_err(|_| js_err("Raw CheckpointHeaderV2 must be exactly 178 bytes (356 hex chars)"))?;
+    let header = CheckpointHeaderV2::from_canonical_bytes(arr).map_err(js_err)?;
+    Ok((header, None, None))
+}
+
+/// Parses and optionally signature-verifies a 178-byte 3-root `CheckpointHeaderV2`
+/// supplied as a 4-line note, `checkpoints/<N>.json`, or raw hex.
+#[wasm_bindgen]
+pub fn verify_checkpoint_header_v2_wasm(
+    header_json_or_note: &str,
+    sequencer_pubkey_hex: &str,
+    sequencer_sig_hex: &str,
+) -> Result<String, JsValue> {
+    let (header, embedded_pk, embedded_sig) =
+        decode_checkpoint_header_v2_input(header_json_or_note)?;
+    let pk_str = if !sequencer_pubkey_hex.trim().is_empty() {
+        Some(sequencer_pubkey_hex.trim().to_string())
+    } else {
+        embedded_pk
+    };
+    let sig_str = if !sequencer_sig_hex.trim().is_empty() {
+        Some(sequencer_sig_hex.trim().to_string())
+    } else {
+        embedded_sig
+    };
+
+    let (valid, sig_verified, sig_error) = match (pk_str, sig_str) {
+        (Some(pk_h), Some(sig_h)) => {
+            let pk = PubKey::from_hex(&pk_h).map_err(js_err)?;
+            let sig_bytes = parse_hex64_str(&sig_h, "sequencer_sig_hex")?;
+            let sig = grey_misnomer_core::auth::Signature::from_bytes(sig_bytes);
+            match header.verify_sequencer_sig(&pk, &sig) {
+                Ok(()) => (true, true, None),
+                Err(e) => (false, true, Some(e.to_string())),
+            }
+        }
+        _ => (true, false, None),
+    };
+
+    let out = serde_json::json!({
+        "valid": valid,
+        "sig_verified": sig_verified,
+        "sig_error": sig_error,
+        "version": header.version,
+        "byte_size": grey_misnomer_core::header::CheckpointHeaderV2::BYTE_SIZE,
+        "chain_id": hex::encode(header.chain_id),
+        "tree_size": header.tree_size.to_string(),
+        "timestamp_ns": header.timestamp_ns.to_string(),
+        "events_root": hex::encode(header.events_root),
+        "uco_state_root": hex::encode(header.uco_state_root),
+        "poo_archive_root": hex::encode(header.poo_archive_root),
+        "active_validators_hash": hex::encode(header.active_validators_hash),
+    });
+    serde_json::to_string(&out).map_err(js_err)
+}
+
+/// Verifies an O(log M) `UcoUnspentSpvProof` against `expected_uco_state_root_hex`.
+#[wasm_bindgen]
+pub fn verify_uco_unspent_spv_wasm(
+    proof_json: &str,
+    expected_uco_state_root_hex: &str,
+) -> Result<String, JsValue> {
+    let proof: grey_misnomer_core::spv::UcoUnspentSpvProof = serde_json::from_str(proof_json)
+        .map_err(|e| js_err(format!("Invalid UcoUnspentSpvProof JSON: {e}")))?;
+    let expected_root = parse_hex32_str(expected_uco_state_root_hex, "expected_uco_state_root")?;
+    let valid = proof.verify(&expected_root);
+
+    let out = serde_json::json!({
+        "valid": valid,
+        "outpoint": proof.uco.outpoint.to_string(),
+        "project_id": proof.uco.project_id,
+        "batch_id": proof.uco.batch_id,
+        "vintage_year": proof.uco.vintage_year,
+        "owner": proof.uco.owner.to_hex(),
+        "micro_units": proof.uco.micro_units.to_string(),
+        "start_micro_unit": proof.uco.start_micro_unit.to_string(),
+        "end_micro_unit": proof.uco.end_micro_unit.to_string(),
+        "op_index": proof.uco.op_index.to_string(),
+        "challenge_until_epoch": proof.uco.challenge_until_epoch.to_string(),
+    });
+    serde_json::to_string(&out).map_err(js_err)
+}
+
+/// Verifies an O(log R) `PooRetirementSpvProof` against `expected_poo_archive_root_hex`.
+#[wasm_bindgen]
+pub fn verify_poo_spv_wasm(
+    proof_json: &str,
+    expected_poo_archive_root_hex: &str,
+) -> Result<String, JsValue> {
+    let proof: grey_misnomer_core::spv::PooRetirementSpvProof = serde_json::from_str(proof_json)
+        .map_err(|e| js_err(format!("Invalid PooRetirementSpvProof JSON: {e}")))?;
+    let expected_root =
+        parse_hex32_str(expected_poo_archive_root_hex, "expected_poo_archive_root")?;
+    let valid = proof.verify(&expected_root);
+
+    let out = serde_json::json!({
+        "valid": valid,
+        "consumed_outpoint": proof.poo.consumed_outpoint.to_string(),
+        "project_id": proof.poo.project_id,
+        "batch_id": proof.poo.batch_id,
+        "vintage_year": proof.poo.vintage_year,
+        "beneficiary": proof.poo.beneficiary,
+        "claim_type": proof.poo.claim_type.to_string(),
+        "retirement_epoch": proof.poo.retirement_epoch.to_string(),
+        "micro_units": proof.poo.micro_units.to_string(),
+        "start_micro_unit": proof.poo.start_micro_unit.to_string(),
+        "end_micro_unit": proof.poo.end_micro_unit.to_string(),
+    });
+    serde_json::to_string(&out).map_err(js_err)
+}
+
+/// Verifies a C2SP `tlog-cosignature` k-of-n witness quorum over a checkpoint note.
+#[wasm_bindgen]
+pub fn verify_c2sp_cosig_wasm(
+    checkpoint_note_text: &str,
+    cosig_lines_json: &str,
+    witness_pubkeys_json: &str,
+    quorum_k: usize,
+) -> Result<String, JsValue> {
+    use grey_misnomer_core::witness::{verify_witness_quorum, Cosignature};
+    use std::collections::BTreeMap;
+
+    // Extract signing body lines and any embedded cosignature lines
+    let mut signing_lines = Vec::new();
+    let mut cosigs = Vec::new();
+    let mut in_sigs = false;
+    for line in checkpoint_note_text.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            in_sigs = true;
+            continue;
+        }
+        if t.starts_with('—') || t.starts_with("--") {
+            in_sigs = true;
+            if let Ok(c) = Cosignature::parse_note_line(t) {
+                cosigs.push(c);
+            }
+        } else if !in_sigs {
+            signing_lines.push(t);
+        }
+    }
+    let signing_text = format!("{}\n", signing_lines.join("\n"));
+
+    let extra_lines: Vec<String> = if cosig_lines_json.trim().is_empty() {
+        Vec::new()
+    } else {
+        serde_json::from_str(cosig_lines_json)
+            .map_err(|e| js_err(format!("Invalid cosig_lines_json: {e}")))?
+    };
+    for line in &extra_lines {
+        if let Ok(c) = Cosignature::parse_note_line(line) {
+            cosigs.push(c);
+        }
+    }
+
+    let raw_witnesses: BTreeMap<String, String> = serde_json::from_str(witness_pubkeys_json)
+        .map_err(|e| js_err(format!("Invalid witness_pubkeys_json: {e}")))?;
+    let mut witness_keys = BTreeMap::new();
+    for (name, hex_pk) in raw_witnesses {
+        witness_keys.insert(name, PubKey::from_hex(hex_pk.trim()).map_err(js_err)?);
+    }
+
+    let verify_res = verify_witness_quorum(&signing_text, &cosigs, &witness_keys, quorum_k);
+    let mut valid_names = std::collections::BTreeSet::new();
+    for c in &cosigs {
+        if let Some(pk) = witness_keys.get(&c.witness_name) {
+            if c.key_id == grey_misnomer_core::witness::compute_key_id(pk) {
+                let preimage = grey_misnomer_core::witness::build_cosignature_preimage(
+                    &signing_text,
+                    c.timestamp,
+                );
+                if pk.verify_strict(&preimage, &c.signature).is_ok() {
+                    valid_names.insert(c.witness_name.clone());
+                }
+            }
+        }
+    }
+
+    let out = serde_json::json!({
+        "valid": verify_res.is_ok(),
+        "verified_count": valid_names.len(),
+        "threshold": quorum_k,
+        "error": verify_res.err().map(|e| e.to_string()),
+    });
+    serde_json::to_string(&out).map_err(js_err)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1363,5 +2012,249 @@ mod tests {
             report["bitcoin_blocks"],
             serde_json::json!([971952, 971954, 971961])
         );
+    }
+
+    #[test]
+    fn test_wasm_v2_uco_sign_roundtrip_and_spv_verify() {
+        use grey_misnomer_core::header::CheckpointHeaderV2;
+        use grey_misnomer_core::spv::{
+            compute_poo_archive_root, compute_uco_state_root, generate_poo_spv_proof,
+            generate_unspent_spv_proof,
+        };
+        use grey_misnomer_core::uco::OutPoint;
+        use grey_misnomer_core::uco_engine::{apply_uco, UcoState, UcoTransaction};
+        use grey_misnomer_core::witness::{
+            build_cosignature_preimage, compute_key_id, Cosignature,
+        };
+        use std::collections::BTreeMap;
+
+        let chain_id = [0x42u8; 32];
+        let vvb_kp = Keypair::generate();
+        let alice_kp = Keypair::generate();
+        let bob_kp = Keypair::generate();
+        let seq_kp = Keypair::generate();
+        let w1_kp = Keypair::generate();
+        let w2_kp = Keypair::generate();
+
+        let mut state = UcoState::new(chain_id);
+        state
+            .active_vvbs
+            .insert(vvb_kp.pubkey(), "Test VVB".to_string());
+
+        // 1. Mint 10 credits via WASM (string u64) and apply in core
+        let mint_params = serde_json::json!({
+            "chain_id": hex::encode(chain_id),
+            "project_id": "SOLAR-WASM-01",
+            "batch_id": "B-1",
+            "vintage_year": 2026,
+            "micro_units": "10000000",
+            "initial_owner": alice_kp.pubkey().to_hex(),
+            "methodology_hash": hex::encode([0x11u8; 32]),
+            "mrv_data_root": hex::encode([0x22u8; 32]),
+            "mrv_blob_mirrors": ["https://mirror.example/mrv"],
+            "challenge_window_epochs": "0"
+        });
+        let mint_res: serde_json::Value = serde_json::from_str(
+            &sign_uco_mint_v2_wasm(&mint_params.to_string(), &vvb_kp.secret_hex())
+                .expect("sign v2 mint"),
+        )
+        .unwrap();
+        let mint_tx: UcoTransaction =
+            serde_json::from_str(mint_res["tx_json"].as_str().unwrap()).unwrap();
+        let mint_delta = apply_uco(&state, &mint_tx).expect("apply mint");
+        state.commit_delta(&mint_delta);
+        let mint_op = OutPoint::new(mint_delta.txid, 0);
+
+        // Overflow (> MAX_UCO_MICRO_UNITS), floats, and signs must be rejected cleanly
+        assert!(parse_u64_decimal_str(
+            "9000000000000001",
+            "micro_units",
+            grey_misnomer_core::uco::MAX_UCO_MICRO_UNITS
+        )
+        .is_err());
+        assert!(parse_u64_decimal_str(
+            "1.5",
+            "micro_units",
+            grey_misnomer_core::uco::MAX_UCO_MICRO_UNITS
+        )
+        .is_err());
+        assert!(parse_u64_decimal_str(
+            "-10",
+            "micro_units",
+            grey_misnomer_core::uco::MAX_UCO_MICRO_UNITS
+        )
+        .is_err());
+
+        // 2. SplitTransfer 4 -> Bob, 6 -> Alice via WASM
+        let xfer_params = serde_json::json!({
+            "chain_id": hex::encode(chain_id),
+            "inputs": [mint_op.to_string()],
+            "input_op_indices": ["0"],
+            "input_range": { "start_micro_unit": "0", "end_micro_unit": "10000000" },
+            "outputs": [
+                {
+                    "owner": bob_kp.pubkey().to_hex(),
+                    "start_micro_unit": "0",
+                    "end_micro_unit": "4000000",
+                    "micro_units": "4000000"
+                },
+                {
+                    "owner": alice_kp.pubkey().to_hex(),
+                    "start_micro_unit": "4000000",
+                    "end_micro_unit": "10000000",
+                    "micro_units": "6000000"
+                }
+            ]
+        });
+        let xfer_secrets = serde_json::json!([alice_kp.secret_hex()]);
+        let xfer_res: serde_json::Value = serde_json::from_str(
+            &sign_uco_split_transfer_v2_wasm(&xfer_params.to_string(), &xfer_secrets.to_string())
+                .expect("sign v2 split transfer"),
+        )
+        .unwrap();
+        let xfer_tx: UcoTransaction =
+            serde_json::from_str(xfer_res["tx_json"].as_str().unwrap()).unwrap();
+        let xfer_delta = apply_uco(&state, &xfer_tx).expect("apply split transfer");
+        state.commit_delta(&xfer_delta);
+        let bob_op = OutPoint::new(xfer_delta.txid, 0);
+
+        // 3. Burn 1.5 credits (partial retirement -> 2.5 change to Bob) via WASM
+        let burn_params = serde_json::json!({
+            "chain_id": hex::encode(chain_id),
+            "input": bob_op.to_string(),
+            "op_index": "0",
+            "start_micro_unit": "0",
+            "end_micro_unit": "1500000",
+            "micro_units": "1500000",
+            "beneficiary": "WASM Offset Test",
+            "claim_type": "Voluntary",
+            "change_owner": bob_kp.pubkey().to_hex()
+        });
+        let burn_res: serde_json::Value = serde_json::from_str(
+            &sign_uco_burn_v2_wasm(&burn_params.to_string(), &bob_kp.secret_hex())
+                .expect("sign v2 burn"),
+        )
+        .unwrap();
+        let burn_tx: UcoTransaction =
+            serde_json::from_str(burn_res["tx_json"].as_str().unwrap()).unwrap();
+        let burn_delta = apply_uco(&state, &burn_tx).expect("apply burn");
+        state.commit_delta(&burn_delta);
+        let bob_change_op = OutPoint::new(burn_delta.txid, 0);
+
+        // 4. Verify CheckpointHeaderV2 + UCO Unspent SPV + PoO Retirement SPV in WASM
+        let uco_root = compute_uco_state_root(&state.unspent_outputs);
+        let poo_root = compute_poo_archive_root(&state.poo_archive);
+        let header = CheckpointHeaderV2 {
+            version: 2,
+            chain_id,
+            tree_size: 3,
+            timestamp_ns: 1_700_000_000,
+            events_root: [0xaa; 32],
+            uco_state_root: uco_root,
+            poo_archive_root: poo_root,
+            active_validators_hash: [0xbb; 32],
+        };
+        let seq_sig = seq_kp.sign(&header.signing_hash());
+        let note = format!(
+            "greymisnomer/v2\n3\n{}\n{}\n",
+            hex::encode(header.events_root),
+            hex::encode(header.to_canonical_bytes())
+        );
+
+        let chk_ok: serde_json::Value = serde_json::from_str(
+            &verify_checkpoint_header_v2_wasm(&note, &seq_kp.pubkey().to_hex(), &seq_sig.to_hex())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(chk_ok["valid"], true);
+        assert_eq!(chk_ok["sig_verified"], true);
+        assert_eq!(chk_ok["tree_size"], "3");
+
+        let chk_bad: serde_json::Value = serde_json::from_str(
+            &verify_checkpoint_header_v2_wasm(
+                &note,
+                &alice_kp.pubkey().to_hex(),
+                &seq_sig.to_hex(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(chk_bad["valid"], false);
+
+        let uco_proof = generate_unspent_spv_proof(&state.unspent_outputs, &bob_change_op).unwrap();
+        let uco_spv_ok: serde_json::Value = serde_json::from_str(
+            &verify_uco_unspent_spv_wasm(
+                &serde_json::to_string(&uco_proof).unwrap(),
+                &hex::encode(uco_root),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(uco_spv_ok["valid"], true);
+        assert_eq!(uco_spv_ok["micro_units"], "2500000");
+
+        let uco_spv_bad: serde_json::Value = serde_json::from_str(
+            &verify_uco_unspent_spv_wasm(
+                &serde_json::to_string(&uco_proof).unwrap(),
+                &hex::encode([0xffu8; 32]),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(uco_spv_bad["valid"], false);
+
+        let poo_proof = generate_poo_spv_proof(&state.poo_archive, 0).unwrap();
+        let poo_spv_ok: serde_json::Value = serde_json::from_str(
+            &verify_poo_spv_wasm(
+                &serde_json::to_string(&poo_proof).unwrap(),
+                &hex::encode(poo_root),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(poo_spv_ok["valid"], true);
+        assert_eq!(poo_spv_ok["micro_units"], "1500000");
+
+        // 5. Verify C2SP witness cosignature quorum in WASM
+        let ts = 1_700_000_123u64;
+        let preimage = build_cosignature_preimage(&note, ts);
+        let c1 = Cosignature {
+            witness_name: "w1".to_string(),
+            key_id: compute_key_id(&w1_kp.pubkey()),
+            timestamp: ts,
+            signature: w1_kp.sign(&preimage),
+        };
+        let c2 = Cosignature {
+            witness_name: "w2".to_string(),
+            key_id: compute_key_id(&w2_kp.pubkey()),
+            timestamp: ts,
+            signature: w2_kp.sign(&preimage),
+        };
+        let mut wmap = BTreeMap::new();
+        wmap.insert("w1".to_string(), w1_kp.pubkey().to_hex());
+        wmap.insert("w2".to_string(), w2_kp.pubkey().to_hex());
+        let cosig_note = format!("{note}{}\n", c1.to_note_line());
+        let extra = serde_json::json!([c2.to_note_line()]);
+
+        let w_ok: serde_json::Value = serde_json::from_str(
+            &verify_c2sp_cosig_wasm(
+                &cosig_note,
+                &extra.to_string(),
+                &serde_json::to_string(&wmap).unwrap(),
+                2,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(w_ok["valid"], true);
+        assert_eq!(w_ok["verified_count"], 2);
+
+        let w_fail: serde_json::Value = serde_json::from_str(
+            &verify_c2sp_cosig_wasm(&cosig_note, "[]", &serde_json::to_string(&wmap).unwrap(), 2)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(w_fail["valid"], false);
+        assert_eq!(w_fail["verified_count"], 1);
     }
 }

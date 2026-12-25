@@ -1045,23 +1045,159 @@
     </div>
   </div>
 
-  <!-- 🌐 MODAL: Sovereign Node Status (Stage 4.16) -->
+  <!-- 🌐 MODAL: Sovereign Node v2 Workbench & 3-Root SPV Explorer (RFC-009 / Stage 4.9) -->
   <div class="modal-backdrop" id="modalDaemon" onclick="if(event.target === this) closeDaemonModal()">
-    <div class="modal-dialog" style="max-width: 600px;">
+    <div class="modal-dialog" style="max-width: 920px; width: 96%;">
       <div class="modal-header">
-        <h3><span>🌐</span> Sovereign Node Status (:9482)</h3>
+        <h3><span>🌐</span> Sovereign Node v2 Workbench (:9482) &amp; SPV Explorer</h3>
         <button class="modal-close-btn" onclick="closeDaemonModal()">&times;</button>
       </div>
-      <div class="modal-body" style="gap: 1rem;">
-        <div style="display:flex; justify-content:space-between; align-items:center; padding:0.5rem 0.75rem; background:rgba(0,0,0,0.25); border-radius:8px; border:1px solid var(--border); font-size:0.8rem;">
-          <div style="color:var(--muted)">Target RPC Endpoint: <code style="color:var(--cyan)">http://127.0.0.1:9482</code></div>
-          <button class="btn btn-secondary btn-xs" id="btnRefreshDaemonModal" onclick="probeDaemonStatus()">🔄 Probe</button>
+      <div class="modal-body" style="gap: 0.9rem; max-height: 82vh; overflow-y: auto;">
+        <!-- Connection Bar (Loopback-validated RPC + Optional Session .cookie Token) -->
+        <div style="display:grid; grid-template-columns: minmax(210px, 1.4fr) minmax(170px, 1fr) auto auto; gap:0.55rem; align-items:center; padding:0.65rem 0.75rem; background:rgba(0,0,0,0.28); border-radius:8px; border:1px solid var(--border); font-size:0.8rem;">
+          <input type="text" id="daemonRpcUrlInput" value="http://127.0.0.1:9482" aria-label="Daemon RPC URL" placeholder="http://127.0.0.1:9482" style="background:rgba(15,23,42,0.85); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.4rem 0.6rem; font-family:var(--mono); font-size:0.78rem;" />
+          <input type="password" id="daemonAuthTokenInput" aria-label="Optional session cookie token" placeholder="Optional .cookie token (session only)" autocomplete="off" style="background:rgba(15,23,42,0.85); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.4rem 0.6rem; font-family:var(--mono); font-size:0.78rem;" />
+          <button class="btn btn-secondary btn-xs" id="btnRefreshDaemonModal" onclick="applyDaemonConnectionSettings()">🔄 Probe</button>
+          <span id="daemonWsStatus" style="font-size:0.72rem; font-family:var(--mono); color:var(--muted); white-space:nowrap;">WS: idle</span>
         </div>
-        <div id="daemonModalContent">
-          <!-- Rendered dynamically -->
+
+        <div id="daemonConnError" style="display:none; padding:0.5rem 0.75rem; border-radius:6px; background:rgba(239,68,68,0.14); border:1px solid rgba(239,68,68,0.45); color:#fecaca; font-size:0.78rem;"></div>
+
+        <!-- Tabs -->
+        <div class="signer-tabs" style="margin-bottom:0;">
+          <button class="signer-tab-btn active" id="daemonTabBtnUcos" onclick="switchDaemonTab('ucos')">📊 Overview &amp; Active UCOs</button>
+          <button class="signer-tab-btn" id="daemonTabBtnNetwork" onclick="switchDaemonTab('network')">🔗 Peers &amp; Mempool</button>
+          <button class="signer-tab-btn" id="daemonTabBtnSpv" onclick="switchDaemonTab('spv')">🛡️ 3-Root SPV &amp; Mirrors</button>
         </div>
-        <div style="font-size:0.75rem; color:var(--muted); border-top:1px solid var(--border); padding-top:0.6rem;">
-          Native local daemon provides redb ACID state storage, RFC 9162 tile mirror synchronization, and multi-witness threshold cosignatures ($0 FOSS stack).
+
+        <!-- TAB 1: Overview & Active UCOs -->
+        <div id="daemonTabPanelUcos" style="display:flex; flex-direction:column; gap:0.85rem;">
+          <div id="daemonModalContent">
+            <!-- Rendered dynamically via safe DOM nodes -->
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+            <div style="font-size:0.82rem; font-weight:600; color:var(--text);">Active Unretired Credit Outputs (UCOs)</div>
+            <button class="btn btn-secondary btn-xs" id="btnRefreshDaemonUcos" onclick="refreshDaemonWorkbench()">↻ Refresh UCOs</button>
+          </div>
+          <div id="daemonUcosContainer" style="display:flex; flex-direction:column; gap:0.5rem; max-height:260px; overflow-y:auto;"></div>
+
+          <!-- Inline WASM v2 SplitTransfer / BurnPoO Signer -->
+          <div id="daemonTxPanel" style="display:none; background:rgba(15,23,42,0.75); border:1px solid var(--border); border-radius:8px; padding:0.85rem; flex-direction:column; gap:0.65rem;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong id="daemonTxPanelTitle" style="font-size:0.85rem; color:var(--cyan);">Sign v2 Transaction in WASM</strong>
+              <button class="btn btn-secondary btn-xs" onclick="closeDaemonTxForm()">Close</button>
+            </div>
+            <div id="daemonTxSelectedMeta" style="font-size:0.75rem; font-family:var(--mono); color:var(--muted); word-break:break-all;"></div>
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:0.55rem;">
+              <label style="display:flex; flex-direction:column; gap:0.25rem; font-size:0.75rem; color:var(--muted);">
+                Amount (Credits, max 6 decimals)
+                <input type="text" id="daemonTxAmountInput" placeholder="e.g. 1.5" style="background:rgba(0,0,0,0.35); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.4rem 0.55rem; font-family:var(--mono); font-size:0.8rem;" />
+              </label>
+              <label id="daemonTxRecipientLabel" style="display:flex; flex-direction:column; gap:0.25rem; font-size:0.75rem; color:var(--muted);">
+                Recipient Public Key (64-char hex)
+                <input type="text" id="daemonTxRecipientInput" placeholder="Recipient Ed25519 pubkey hex" style="background:rgba(0,0,0,0.35); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.4rem 0.55rem; font-family:var(--mono); font-size:0.78rem;" />
+              </label>
+              <label id="daemonTxBeneficiaryLabel" style="display:none; flex-direction:column; gap:0.25rem; font-size:0.75rem; color:var(--muted);">
+                Beneficiary Statement
+                <input type="text" id="daemonTxBeneficiaryInput" placeholder="e.g. NetZero Target 2026" style="background:rgba(0,0,0,0.35); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.4rem 0.55rem; font-size:0.8rem;" />
+              </label>
+              <label id="daemonTxClaimTypeLabel" style="display:none; flex-direction:column; gap:0.25rem; font-size:0.75rem; color:var(--muted);">
+                PoO Claim Type
+                <select id="daemonTxClaimTypeSelect" style="background:rgba(0,0,0,0.35); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.4rem 0.55rem; font-size:0.8rem;">
+                  <option value="Voluntary">Voluntary</option>
+                  <option value="Compliance">Compliance</option>
+                  <option value="NetZero">NetZero</option>
+                  <option value="Cancellation">Cancellation</option>
+                </select>
+              </label>
+            </div>
+            <div style="font-size:0.72rem; color:var(--muted);">
+              Signed locally inside WebAssembly with active identity key (never sent to the daemon). Change returns automatically to active owner pubkey.
+            </div>
+            <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+              <button class="btn btn-primary btn-xs" id="btnSubmitDaemonTx" onclick="submitDaemonTxForm()">✍️ Sign in WASM &amp; Submit</button>
+              <span id="daemonTxStatus" style="font-size:0.76rem; font-family:var(--mono);"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: Peers & Mempool -->
+        <div id="daemonTabPanelNetwork" style="display:none; flex-direction:column; gap:0.85rem;">
+          <div>
+            <div style="font-size:0.82rem; font-weight:600; color:var(--text); margin-bottom:0.4rem;">Connected P2P Peers (:9483 / wss:// / .onion)</div>
+            <div id="daemonPeersContainer" style="display:flex; flex-direction:column; gap:0.45rem;"></div>
+          </div>
+          <div>
+            <div style="font-size:0.82rem; font-weight:600; color:var(--text); margin-bottom:0.4rem;">Pending Mempool Transactions</div>
+            <div id="daemonMempoolContainer" style="display:flex; flex-direction:column; gap:0.45rem;"></div>
+          </div>
+        </div>
+
+        <!-- TAB 3: 3-Root SPV & Static Mirrors (Works Offline!) -->
+        <div id="daemonTabPanelSpv" style="display:none; flex-direction:column; gap:0.8rem;">
+          <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; padding:0.6rem; background:rgba(0,0,0,0.25); border-radius:8px; border:1px solid var(--border);">
+            <input type="text" id="daemonMirrorUrlInput" placeholder="https://mirror.example/public_mirror (optional static RFC 9162 mirror)" style="flex:1; min-width:220px; background:rgba(15,23,42,0.85); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.4rem 0.6rem; font-family:var(--mono); font-size:0.76rem;" />
+            <button class="btn btn-secondary btn-xs" id="btnLoadStaticMirror" onclick="loadStaticMirrorFromUi()">📥 Load Static Mirror</button>
+            <button class="btn btn-secondary btn-xs" id="btnLoadDaemonCheckpoint" onclick="loadDaemonCheckpointIntoSpv()">↗ Pull From :9482</button>
+          </div>
+
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:0.65rem;">
+            <label style="display:flex; flex-direction:column; gap:0.25rem; font-size:0.74rem; color:var(--muted);">
+              CheckpointHeaderV2 (4-line note, checkpoints/&lt;N&gt;.json, or 178-byte hex)
+              <textarea id="daemonSpvCheckpointInput" rows="4" placeholder="greymisnomer/v2&#10;3&#10;<events_root_hex>&#10;<178-byte-header-hex>" style="background:rgba(0,0,0,0.35); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.45rem; font-family:var(--mono); font-size:0.73rem;"></textarea>
+            </label>
+            <div style="display:flex; flex-direction:column; gap:0.45rem;">
+              <label style="display:flex; flex-direction:column; gap:0.2rem; font-size:0.74rem; color:var(--muted);">
+                Sequencer PubKey (optional, 64-char hex)
+                <input type="text" id="daemonSpvSeqPubInput" style="background:rgba(0,0,0,0.35); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.35rem 0.5rem; font-family:var(--mono); font-size:0.73rem;" />
+              </label>
+              <label style="display:flex; flex-direction:column; gap:0.2rem; font-size:0.74rem; color:var(--muted);">
+                Sequencer Signature (optional, 128-char hex)
+                <input type="text" id="daemonSpvSeqSigInput" style="background:rgba(0,0,0,0.35); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.35rem 0.5rem; font-family:var(--mono); font-size:0.73rem;" />
+              </label>
+              <button class="btn btn-primary btn-xs" id="btnVerifyCheckpointV2" onclick="verifyCheckpointV2FromUi()">🔍 Verify 3-Root Header (Worker WASM)</button>
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:0.65rem; border-top:1px solid var(--border); padding-top:0.65rem;">
+            <label style="display:flex; flex-direction:column; gap:0.25rem; font-size:0.74rem; color:var(--muted);">
+              SPV Proof JSON (UcoUnspentSpvProof / PooRetirementSpvProof)
+              <textarea id="daemonSpvProofJsonInput" rows="4" placeholder='{"uco": ..., "proof": ...}' style="background:rgba(0,0,0,0.35); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.45rem; font-family:var(--mono); font-size:0.73rem;"></textarea>
+            </label>
+            <div style="display:flex; flex-direction:column; gap:0.45rem;">
+              <label style="display:flex; flex-direction:column; gap:0.2rem; font-size:0.74rem; color:var(--muted);">
+                Proof Type
+                <select id="daemonSpvProofType" style="background:rgba(0,0,0,0.35); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.35rem 0.5rem; font-size:0.78rem;">
+                  <option value="uco">UCO Unspentness (uco_state_root)</option>
+                  <option value="poo">PoO Permanent Retirement (poo_archive_root)</option>
+                </select>
+              </label>
+              <label style="display:flex; flex-direction:column; gap:0.2rem; font-size:0.74rem; color:var(--muted);">
+                Expected Root (64-char hex)
+                <input type="text" id="daemonSpvExpectedRootInput" style="background:rgba(0,0,0,0.35); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.35rem 0.5rem; font-family:var(--mono); font-size:0.73rem;" />
+              </label>
+              <button class="btn btn-primary btn-xs" id="btnVerifySpvProof" onclick="verifySpvProofFromUi()">✅ Verify O(log N) Proof (Worker WASM)</button>
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns: 1fr auto auto; gap:0.5rem; align-items:end; border-top:1px solid var(--border); padding-top:0.65rem;">
+            <label style="display:flex; flex-direction:column; gap:0.2rem; font-size:0.74rem; color:var(--muted);">
+              C2SP Trusted Witnesses JSON ({"witness-1": "&lt;64-hex&gt;"})
+              <input type="text" id="daemonSpvWitnessKeysInput" placeholder='{"witness-1": "..."}' style="background:rgba(0,0,0,0.35); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.35rem 0.5rem; font-family:var(--mono); font-size:0.73rem;" />
+            </label>
+            <label style="display:flex; flex-direction:column; gap:0.2rem; font-size:0.74rem; color:var(--muted);">
+              Quorum k
+              <input type="number" id="daemonSpvQuorumKInput" value="1" min="1" style="width:68px; background:rgba(0,0,0,0.35); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.35rem 0.5rem; font-family:var(--mono); font-size:0.76rem;" />
+            </label>
+            <button class="btn btn-secondary btn-xs" id="btnVerifyC2spQuorum" onclick="verifyC2spFromUi()">🔏 Verify C2SP Quorum</button>
+          </div>
+
+          <div id="daemonSpvResultContainer" style="display:flex; flex-direction:column; gap:0.45rem;"></div>
+        </div>
+
+        <div style="font-size:0.73rem; color:var(--muted); border-top:1px solid var(--border); padding-top:0.55rem;">
+          Security: Never expose RPC port <code>:9482</code> publicly (only P2P <code>:9483</code> / WS <code>:9484</code>). Private seeds stay strictly inside your browser/desktop WASM enclave.
         </div>
       </div>
     </div>
