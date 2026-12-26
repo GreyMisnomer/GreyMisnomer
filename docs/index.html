@@ -1,172 +1,193 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GreyMisnomer | The Settlement Layer for Carbon Markets</title>
-    <meta name="description" content="Zero-trust, cryptographically verifiable carbon credit registry powered by Rust & WebAssembly.">
-    <link rel="icon" type="image/png" href="GreyMisnomer_Logos/logo_32x32.png">
-    <link rel="stylesheet" href="css/style.css">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GreyMisnomer — Public Carbon Credit Explorer</title>
+  <meta name="description" content="Verify carbon credit issuances, transfers, and retirements directly in your browser using Rust WebAssembly and OpenTimestamps — zero gas fees, zero accounts.">
+  <link rel="icon" type="image/png" href="GreyMisnomer_Logos/logo_32x32.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/explorer.css">
 </head>
 <body>
-    <div id="particles-js"></div>
-    
-    <div class="container">
-        <!-- NAVIGATION BAR -->
-        <nav class="navbar fade-in-up">
-            <a href="#" class="nav-brand">
-                <img src="GreyMisnomer_Logos/logo_256x256.png" alt="GreyMisnomer Logo" style="height: 32px; margin-right: 12px; vertical-align: middle; border-radius: 6px;">
-                <span class="text-gradient">Grey</span>Misnomer
-            </a>
-            <div class="nav-links">
-                <a href="#how-it-works" class="nav-link">Platform</a>
-                <a href="https://github.com/GreyMisnomer/GreyMisnomer" target="_blank" class="nav-link">Documentation</a>
-                <a href="https://github.com/GreyMisnomer/GreyMisnomer" target="_blank" class="nav-link">GitHub</a>
-            </div>
-            <a href="app.html" class="btn btn-primary">Launch App →</a>
-        </nav>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a href="index.html" class="brand">
+        <img src="GreyMisnomer_Logos/logo_256x256.png" alt="GreyMisnomer">
+        <span>GreyMisnomer</span>
+      </a>
 
-        <!-- HERO SECTION -->
-        <header class="hero fade-in-up delay-1">
-            <h1><span class="text-gradient">The Settlement Layer</span><br>for Carbon Markets</h1>
-            <p>Zero-trust, cryptographically verifiable carbon credit registry.<br>Powered by Rust & WebAssembly.</p>
-            <div class="hero-ctas">
-                <a href="app.html" class="btn btn-primary">Launch Platform</a>
-                <a href="https://github.com/GreyMisnomer/GreyMisnomer" target="_blank" class="btn btn-ghost">
-                    <svg height="20" width="20" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"></path></svg>
-                    View on GitHub
-                </a>
-            </div>
-        </header>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#activity">Explore</a>
+        <a href="#verify">Verify</a>
+        <a href="#downloads">Downloads</a>
+        <a href="https://github.com/GreyMisnomer/GreyMisnomer" target="_blank" rel="noopener">Docs</a>
+      </nav>
 
-        <!-- HOW IT WORKS -->
-        <section id="how-it-works" class="flow-section fade-in-up delay-2">
-            <div class="section-header">
-                <h2>How It Works</h2>
-            </div>
-            <div class="flow-grid">
-                <div class="flow-card">
-                    <h3>Register & Verify</h3>
-                    <p>(MRV Data + Merkle Proof)</p>
-                </div>
-                <div class="flow-arrow left">→</div>
-                <div class="flow-card">
-                    <h3>Mint Credits</h3>
-                    <p>(PoI Validation)</p>
-                </div>
-                <div class="flow-arrow right">→</div>
-                <div class="flow-card">
-                    <h3>Trade & Retire</h3>
-                    <p>(PoO Settlement)</p>
-                </div>
-            </div>
-        </section>
-
-        <!-- KEY FEATURES -->
-        <section class="features-section fade-in-up delay-3">
-            <div class="section-header">
-                <h2>Key Features</h2>
-            </div>
-            <div class="features-grid">
-                <div class="feature-card">
-                    <div class="feature-icon">🌳</div>
-                    <h3>BLAKE3 Merkle Proofs</h3>
-                    <p>All MRV data is cryptographically committed to a BLAKE3 Merkle tree. Only the root hash is required for minting, preserving data privacy.</p>
-                </div>
-                <div class="feature-card">
-                    <div class="feature-icon">🛡️</div>
-                    <h3>7 Protocol Invariants</h3>
-                    <p>The WASM core strictly enforces seven invariants, mathematically preventing double-spending, replay attacks, and supply inflation.</p>
-                </div>
-                <div class="feature-card">
-                    <div class="feature-icon">👤</div>
-                    <h3>Role-Based Access</h3>
-                    <p>Strict segregation of duties between Project Developers, Validators (VVBs), Corporate Buyers, and Independent Auditors.</p>
-                </div>
-                <div class="feature-card">
-                    <div class="feature-icon">📄</div>
-                    <h3>Audit Export (PDF/ZIP)</h3>
-                    <p>Generate irreversible Proof-of-Offset (PoO) certificates in PDF format or download full cryptographic state dumps as ZIP archives.</p>
-                </div>
-            </div>
-        </section>
-
-        <!-- ROLES -->
-        <section class="roles-section fade-in-up delay-3">
-            <div class="section-header">
-                <h2 style="margin-bottom:0.5rem">Ecosystem Roles</h2>
-            </div>
-            <div class="roles-grid">
-                <div class="role-card role-dev">
-                    <h3>Project Developer</h3>
-                    <ul>
-                        <li>Register projects</li>
-                        <li>Upload MRV datasets</li>
-                        <li>Mint validated credits</li>
-                    </ul>
-                </div>
-                <div class="role-card role-buyer">
-                    <h3>Corporate Buyer</h3>
-                    <ul>
-                        <li>Purchase from marketplace</li>
-                        <li>Manage portfolio</li>
-                        <li>Retire credits for PoO</li>
-                    </ul>
-                </div>
-                <div class="role-card role-auditor">
-                    <h3>Independent Auditor</h3>
-                    <ul>
-                        <li>Review registry state</li>
-                        <li>Verify PoI/PoO integrity</li>
-                        <li>Export audit artifacts</li>
-                    </ul>
-                </div>
-            </div>
-        </section>
-
-        <!-- FOOTER -->
-        <footer class="footer fade-in-up delay-3">
-            <div class="footer-left">
-                <div class="nav-brand" style="font-size:1rem;">GreyMisnomer</div>
-                <span style="color:var(--muted); font-size:0.9rem;">© 2026</span>
-            </div>
-            <div class="footer-links">
-                <a href="#how-it-works">Platform</a>
-                <a href="https://github.com/GreyMisnomer/GreyMisnomer" target="_blank">Documentation</a>
-                <a href="https://github.com/GreyMisnomer/GreyMisnomer" target="_blank">GitHub</a>
-                <a style="display:inline-flex; align-items:center; gap:0.5rem; background:var(--bg2); padding:0.2rem 0.5rem; border-radius:4px; border:1px solid var(--border);" href="https://github.com/GreyMisnomer/GreyMisnomer/blob/main/LICENSE" target="_blank">
-                    <svg height="16" width="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8.75.75V2h-1.5V.75a.75.75 0 011.5 0zM6.12 3.22l-1.06-1.06a.75.75 0 00-1.06 1.06l1.06 1.06a.75.75 0 001.06-1.06zm4.82 0a.75.75 0 00-1.06-1.06l-1.06 1.06a.75.75 0 001.06 1.06l1.06-1.06zM8 4a4 4 0 100 8 4 4 0 000-8zM.75 8.75H2v-1.5H.75a.75.75 0 000 1.5zm14.5 0H14v-1.5h1.25a.75.75 0 000 1.5zM3.22 11.06l-1.06 1.06a.75.75 0 001.06 1.06l1.06-1.06a.75.75 0 00-1.06-1.06zm9.56 0a.75.75 0 001.06 1.06l1.06-1.06a.75.75 0 00-1.06-1.06l-1.06 1.06zM8.75 15.25V14h-1.5v1.25a.75.75 0 001.5 0z"></path></svg>
-                    MIT License
-                </a>
-            </div>
-        </footer>
+      <div class="nav-actions">
+        <button type="button" class="source-pill" id="sourcePill" title="Switch between public archive and your local greymisnomerd node">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="sourcePillLabel">Public Archive · v1 Log</span>
+        </button>
+        <a href="app.html" class="btn btn-primary btn-sm">Open Wallet →</a>
+      </div>
     </div>
+  </header>
 
-    <script src="https://cdn.jsdelivr.net/particles.js/2.0.0/particles.min.js"></script>
-    <script>
-        // Initialize simple particle background
-        particlesJS("particles-js", {
-            "particles": {
-                "number": { "value": 40 },
-                "color": { "value": "#bc8cf2" },
-                "shape": { "type": "circle" },
-                "opacity": { "value": 0.3 },
-                "size": { "value": 2 },
-                "line_linked": {
-                    "enable": true,
-                    "distance": 150,
-                    "color": "#58a6ff",
-                    "opacity": 0.2,
-                    "width": 1
-                },
-                "move": { "enable": true, "speed": 1 }
-            },
-            "interactivity": { "events": { "onhover": { "enable": false } } },
-            "retina_detect": true
-        });
-    </script>
+  <main class="shell">
+    <!-- Optional On-Demand Local Node Drawer (Zero requests on initial load) -->
+    <section class="node-drawer" id="localNodeDrawer" aria-label="Connect local node">
+      <div class="node-row">
+        <input type="text" id="localRpcUrlInput" class="field-input" style="flex:1; min-width:220px;" aria-label="Local daemon RPC URL" value="http://127.0.0.1:9482" placeholder="http://127.0.0.1:9482">
+        <input type="password" id="localCookieInput" class="field-input" style="width:220px;" aria-label="Optional session cookie token" autocomplete="off" placeholder="Optional .cookie token">
+        <button type="button" class="btn btn-primary btn-sm" id="btnConnectLocalNode">Connect</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btnDisconnectLocalNode">Use Archive</button>
+      </div>
+      <div class="node-status" id="localNodeStatus">
+        Connect to your local <code>greymisnomerd</code> node (loopback only, e.g. <code>127.0.0.1:9482</code>) to inspect live v2 UCOs.
+      </div>
+    </section>
+
+    <!-- Intent-First Hero + Single Polymorphic Search / Proof Input -->
+    <section class="hero">
+      <div class="hero-eyebrow">Coinless · Rust WASM · Self-Verified</div>
+      <h1>Verify carbon credits without trusting a registry.</h1>
+      <p class="hero-sub">
+        Every issuance, transfer, and retirement is cryptographically replayed inside your browser. Zero accounts, zero gas fees, zero server trust.
+      </p>
+
+      <form class="search-box" id="explorerSearchForm" role="search">
+        <input
+          type="text"
+          id="explorerSearchInput"
+          class="search-input"
+          placeholder="Search project, credit ID, beneficiary, hash — or paste a QR PoO bundle"
+          aria-label="Search ledger or paste QR PoO JSON bundle"
+          autocomplete="off"
+        >
+        <button type="submit" class="btn btn-primary" id="btnExplorerSearch">Search &amp; Verify</button>
+      </form>
+
+      <div class="search-chips">
+        <span>Try:</span>
+        <button type="button" class="chip" data-quick-query="CC-IN-SOLAR-2026-001">CC-IN-SOLAR-2026-001</button>
+        <button type="button" class="chip" data-quick-query="PRJ-001">PRJ-001</button>
+        <button type="button" class="chip" data-quick-query="Infosys">Infosys</button>
+        <button type="button" class="chip" data-quick-query="__LATEST_PROOF__">Inspect latest proof</button>
+      </div>
+
+      <div class="result-panel" id="searchResults" aria-live="polite"></div>
+    </section>
+
+    <!-- Calm Live Telemetry Strip -->
+    <section class="stats-grid" aria-label="Verified ledger summary">
+      <div class="stat-card">
+        <div class="stat-label">Verified Events</div>
+        <div class="stat-value" id="statEvents">—</div>
+        <div class="stat-note" id="statEventsNote">Replaying in WASM…</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Credits Issued</div>
+        <div class="stat-value" id="statIssued">—</div>
+        <div class="stat-note" id="statIssuedNote">Loading supply…</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Permanently Retired</div>
+        <div class="stat-value" id="statRetired">—</div>
+        <div class="stat-note" id="statRetiredNote">Loading Proof-of-Offset…</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Bitcoin Anchor</div>
+        <div class="stat-value" id="statOts">—</div>
+        <div class="stat-note" id="statOtsNote">Checking OpenTimestamps…</div>
+      </div>
+    </section>
+
+    <!-- Plain-English Activity Feed (Proofs tucked inside expandable rows) -->
+    <section class="section" id="activity">
+      <div class="section-bar">
+        <h2 class="section-title">Latest Verified Activity</h2>
+        <span class="section-meta" id="activityMeta">Loading ledger…</span>
+      </div>
+      <div class="feed-card" id="activityFeed">
+        <div class="result-empty" style="padding:1.25rem;">Replaying cryptographic ledger in WebAssembly…</div>
+      </div>
+    </section>
+
+    <!-- Collapsed-First Proof & Mirror Health Strip -->
+    <section class="section" id="verify">
+      <div class="section-bar">
+        <h2 class="section-title">Independent Proofs &amp; Mirrors</h2>
+        <span class="section-meta">Click to inspect hashes, checkpoints, and mirrors</span>
+      </div>
+      <details class="trust-details" id="trustDetails">
+        <summary class="trust-summary">
+          <div class="trust-pills">
+            <span class="trust-pill" id="pillReplay">WASM Replay: <strong>Checking…</strong></span>
+            <span class="trust-pill" id="pillCheckpoint">Checkpoint: <strong>Checking…</strong></span>
+            <span class="trust-pill" id="pillOts">Bitcoin .ots: <strong>Checking…</strong></span>
+            <span class="trust-pill" id="pillMirrors">Mirrors: <strong>—</strong></span>
+          </div>
+          <span class="btn btn-secondary btn-sm">Inspect Proofs</span>
+        </summary>
+        <div class="trust-body" id="trustBody">
+          <div class="muted" style="font-size:0.84rem;">Loading cryptographic proof summary…</div>
+        </div>
+      </details>
+    </section>
+
+    <!-- Zero-Terminal v2.0.0-alpha Downloads -->
+    <section class="section" id="downloads">
+      <div class="section-bar">
+        <h2 class="section-title">Run Your Own Node (<code>v2.0.0-alpha</code>)</h2>
+        <span class="section-meta">Prebuilt CLI + Sovereign Daemon — no Rust toolchain required</span>
+      </div>
+      <div class="dl-grid">
+        <div class="dl-card">
+          <div class="dl-title">macOS</div>
+          <div class="dl-sub">Apple Silicon &amp; Intel (<code>tar.gz</code>)</div>
+          <div class="dl-links">
+            <a href="https://github.com/GreyMisnomer/GreyMisnomer/releases/download/v2.0.0-alpha/grey-misnomer-aarch64-apple-darwin.tar.gz">Apple Silicon</a>
+            <a href="https://github.com/GreyMisnomer/GreyMisnomer/releases/download/v2.0.0-alpha/grey-misnomer-x86_64-apple-darwin.tar.gz">Intel x86_64</a>
+          </div>
+        </div>
+        <div class="dl-card">
+          <div class="dl-title">Windows</div>
+          <div class="dl-sub">64-bit MSVC archive (<code>zip</code>)</div>
+          <div class="dl-links">
+            <a href="https://github.com/GreyMisnomer/GreyMisnomer/releases/download/v2.0.0-alpha/grey-misnomer-x86_64-pc-windows-msvc.zip">Download x86_64</a>
+          </div>
+        </div>
+        <div class="dl-card">
+          <div class="dl-title">Linux</div>
+          <div class="dl-sub">x86_64 &amp; ARM64 (<code>tar.gz</code>)</div>
+          <div class="dl-links">
+            <a href="https://github.com/GreyMisnomer/GreyMisnomer/releases/download/v2.0.0-alpha/grey-misnomer-x86_64-unknown-linux-gnu.tar.gz">x86_64</a>
+            <a href="https://github.com/GreyMisnomer/GreyMisnomer/releases/download/v2.0.0-alpha/grey-misnomer-aarch64-unknown-linux-gnu.tar.gz">ARM64</a>
+          </div>
+        </div>
+      </div>
+      <div class="mirror-links" style="margin-top:0.85rem;">
+        <a class="btn btn-secondary btn-sm" href="https://github.com/GreyMisnomer/GreyMisnomer/releases/download/v2.0.0-alpha/SHA256SUMS.txt">SHA256SUMS.txt</a>
+        <a class="btn btn-secondary btn-sm" href="https://github.com/GreyMisnomer/GreyMisnomer/blob/main/docs/VERIFY.md" target="_blank" rel="noopener">Verify Checksums</a>
+        <a class="btn btn-secondary btn-sm" href="https://github.com/GreyMisnomer/GreyMisnomer/blob/main/docs/P2P_ALICE_BOB_GUIDE.md" target="_blank" rel="noopener">Two-Node P2P Guide</a>
+        <a class="btn btn-secondary btn-sm" href="app.html">Open Wallet &amp; Classic Sandbox →</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="shell footer">
+    <div>GreyMisnomer · Open-source MIT License · Coinless Carbon Transparency Log</div>
+    <div class="footer-links">
+      <a href="https://github.com/GreyMisnomer/GreyMisnomer/blob/main/docs/COMPLIANCE_CCTS.md" target="_blank" rel="noopener">CCTS Notes</a>
+      <a href="https://github.com/GreyMisnomer/GreyMisnomer/tree/main/docs/rfc" target="_blank" rel="noopener">RFCs</a>
+      <a href="https://github.com/GreyMisnomer/GreyMisnomer/releases/tag/v2.0.0-alpha" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/GreyMisnomer/GreyMisnomer" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </footer>
+
+  <script type="module" src="js/explorer.js"></script>
 </body>
 </html>
