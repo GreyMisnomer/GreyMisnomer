@@ -24,8 +24,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Rust stable + wasm32 target
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust 1.99.0 + wasm32 target
+        uses: dtolnay/rust-toolchain@1.99.0
         with:
           targets: wasm32-unknown-unknown
           components: clippy, rustfmt
@@ -95,17 +95,7 @@ jobs:
             for cp in checkpoints/*.json; do
               [ -f "$cp" ] || continue
               ots_file="${cp}.ots"
-              MATCHES=$(python3 -c '
-import hashlib, sys
-cp_bytes = open(sys.argv[1], "rb").read()
-ots_path = sys.argv[2]
-try:
-    ots = open(ots_path, "rb").read()
-    print("1" if len(ots) >= 65 and ots[:31] == b"\x00OpenTimestamps\x00\x00Proof\x00\xbf\x89\xe2\xe8\x84\xe8\x92\x94" and ots[31] == 1 and ots[32] == 0x08 and ots[33:65] == hashlib.sha256(cp_bytes).digest() else "0")
-except FileNotFoundError:
-    print("0")
-' "$cp" "$ots_file")
-              if [ "$MATCHES" = "1" ]; then
+              if python3 scripts/check_checkpoint_ots.py "$cp" "$ots_file"; then
                 ots upgrade "$ots_file" || true
               else
                 echo "${ots_file} is missing or stale; re-stamping..."
