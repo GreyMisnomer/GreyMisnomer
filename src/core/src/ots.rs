@@ -299,12 +299,12 @@ mod tests {
     }
 
     #[test]
-    fn test_committed_events_ots_detects_stale_digest_mismatch() {
-        let ots_bytes = include_bytes!("../../../events.jsonl.ots");
+    fn test_historical_stale_ots_fixture_detects_digest_mismatch() {
+        let ots_bytes = include_bytes!("../tests/fixtures/stale_events.jsonl.ots");
         let events_bytes = include_bytes!("../../../events.jsonl");
 
         let parsed = parse_ots_proof(ots_bytes, events_bytes)
-            .expect("committed events.jsonl.ots must parse cleanly");
+            .expect("frozen historical stale_events.jsonl.ots must parse cleanly");
         assert!(!parsed.digest_matches);
         assert_eq!(
             parsed.attested_sha256,
@@ -315,6 +315,17 @@ mod tests {
 
         let err = verify_ots_bytes(ots_bytes, events_bytes).unwrap_err();
         assert!(matches!(err, OtsError::DigestMismatch { .. }));
+    }
+
+    #[test]
+    fn test_committed_events_ots_matches_digest() {
+        let ots_bytes = include_bytes!("../../../events.jsonl.ots");
+        let events_bytes = include_bytes!("../../../events.jsonl");
+
+        let parsed = verify_ots_bytes(ots_bytes, events_bytes)
+            .expect("committed events.jsonl.ots must parse and match events.jsonl SHA-256");
+        assert!(parsed.digest_matches);
+        assert!(!parsed.bitcoin_blocks.is_empty() || !parsed.pending_calendars.is_empty());
     }
 
     #[test]

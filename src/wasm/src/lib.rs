@@ -2169,10 +2169,10 @@ mod tests {
 
     #[test]
     fn test_wasm_verify_ots_detects_stale_digest_mismatch() {
-        let ots_bytes = include_bytes!("../../../events.jsonl.ots");
+        let stale_ots_bytes = include_bytes!("../../core/tests/fixtures/stale_events.jsonl.ots");
         let events_bytes = include_bytes!("../../../events.jsonl");
         let report_json =
-            verify_ots_wasm(ots_bytes, events_bytes).expect("valid ots must parse in wasm");
+            verify_ots_wasm(stale_ots_bytes, events_bytes).expect("valid ots must parse in wasm");
         let report: serde_json::Value = serde_json::from_str(&report_json).unwrap();
         assert_eq!(report["digest_matches"], false);
         assert_eq!(
@@ -2183,6 +2183,12 @@ mod tests {
             report["bitcoin_blocks"],
             serde_json::json!([971952, 971954, 971961])
         );
+
+        let live_ots_bytes = include_bytes!("../../../events.jsonl.ots");
+        let live_json =
+            verify_ots_wasm(live_ots_bytes, events_bytes).expect("live ots must parse in wasm");
+        let live_report: serde_json::Value = serde_json::from_str(&live_json).unwrap();
+        assert_eq!(live_report["digest_matches"], true);
     }
 
     #[test]

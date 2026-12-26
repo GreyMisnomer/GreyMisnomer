@@ -448,24 +448,57 @@ fn test_cli_ots_digest_verification_and_require_ots_flag() {
     let cli_bin = get_cli_bin();
     let log_path = get_events_jsonl_path();
 
-    // 1. Committed events.jsonl vs stale events.jsonl.ots must NEVER report Bitcoin-Anchored ✅
-    let replay_out = Command::new(&cli_bin)
+    // 1. Committed live events.jsonl + events.jsonl.ots must match SHA-256 and pass --require-ots
+    let live_out = Command::new(&cli_bin)
         .arg("replay")
         .arg(&log_path)
+        .arg("--require-ots")
         .arg("--json")
         .output()
-        .expect("run cli replay");
-    assert!(replay_out.status.success());
-    let json: serde_json::Value =
-        serde_json::from_slice(&replay_out.stdout).expect("valid replay json");
-    assert_eq!(json["log_ots"]["proof_present"], true);
-    assert_eq!(json["log_ots"]["digest_matches"], false);
-    assert_eq!(json["log_ots"]["status"], "digest-mismatch");
+        .expect("run cli replay on committed events.jsonl");
+    assert!(
+        live_out.status.success(),
+        "--require-ots failed on committed events.jsonl: {}",
+        String::from_utf8_lossy(&live_out.stderr)
+    );
+    let live_json: serde_json::Value =
+        serde_json::from_slice(&live_out.stdout).expect("valid replay json");
+    assert_eq!(live_json["log_ots"]["proof_present"], true);
+    assert_eq!(live_json["log_ots"]["digest_matches"], true);
+    let live_status = live_json["log_ots"]["status"].as_str().unwrap_or("");
+    assert!(
+        live_status == "pending" || live_status == "bitcoin-anchored",
+        "unexpected live OTS status: {live_status}"
+    );
 
-    // 2. --require-ots must exit non-zero on stale .ots proof
+    // 2. Frozen historical stale .ots fixture must NEVER report Bitcoin-Anchored ✅
+    let temp_dir = std::env::temp_dir().join(format!("gm_test_ots_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_dir);
+    fs::create_dir_all(&temp_dir).unwrap();
+    let temp_log = temp_dir.join("events.jsonl");
+    let raw_events = fs::read(&log_path).unwrap();
+    fs::write(&temp_log, &raw_events).unwrap();
+
+    let stale_ots = include_bytes!("../../core/tests/fixtures/stale_events.jsonl.ots");
+    fs::write(temp_dir.join("events.jsonl.ots"), stale_ots).unwrap();
+
+    let stale_out = Command::new(&cli_bin)
+        .arg("replay")
+        .arg(&temp_log)
+        .arg("--json")
+        .output()
+        .expect("run cli replay on stale fixture");
+    assert!(stale_out.status.success());
+    let stale_json: serde_json::Value =
+        serde_json::from_slice(&stale_out.stdout).expect("valid stale replay json");
+    assert_eq!(stale_json["log_ots"]["proof_present"], true);
+    assert_eq!(stale_json["log_ots"]["digest_matches"], false);
+    assert_eq!(stale_json["log_ots"]["status"], "digest-mismatch");
+
+    // 3. --require-ots must exit non-zero on stale .ots proof
     let strict_fail = Command::new(&cli_bin)
         .arg("replay")
-        .arg(&log_path)
+        .arg(&temp_log)
         .arg("--require-ots")
         .output()
         .expect("run cli replay --require-ots");
@@ -474,13 +507,7 @@ fn test_cli_ots_digest_verification_and_require_ots_flag() {
         "--require-ots must fail on stale .ots proof"
     );
 
-    // 3. Synthetic matching .ots proof passes --require-ots
-    let temp_dir = std::env::temp_dir().join(format!("gm_test_ots_{}", std::process::id()));
-    let _ = fs::remove_dir_all(&temp_dir);
-    fs::create_dir_all(&temp_dir).unwrap();
-    let temp_log = temp_dir.join("events.jsonl");
-    let raw_events = fs::read(&log_path).unwrap();
-    fs::write(&temp_log, &raw_events).unwrap();
+    // 4. Synthetic matching .ots proof passes --require-ots
 
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(&raw_events);

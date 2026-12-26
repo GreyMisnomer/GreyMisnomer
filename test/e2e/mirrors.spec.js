@@ -30,7 +30,29 @@ test.describe('RFC-006 Decentralized Multi-Mirror Verification & Gateway Failove
     const equivocationStatus = page.locator('#mirrorEquivocationStatus');
     await expect(equivocationStatus).toContainText('No Split-View');
 
-    // Verify OpenTimestamps proof check compares real SHA-256 digests and flags stale events.jsonl.ots
+    // Verify committed OpenTimestamps proof matches live events.jsonl SHA-256 digest
+    const otsStatus = page.locator('#otsStatusText');
+    await expect(otsStatus).toContainText('Verified SHA-256 Match', { timeout: 10000 });
+    await expect(otsStatus).toContainText('54b2a0346481');
+  });
+
+  test('Stale historical OpenTimestamps proof is flagged as digest mismatch', async ({ page }) => {
+    const staleOts = fs.readFileSync(
+      path.join(__dirname, '../../src/core/tests/fixtures/stale_events.jsonl.ots')
+    );
+    await page.route('**/events.jsonl.ots', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/octet-stream',
+        body: staleOts,
+      });
+    });
+
+    await page.goto('/app.html');
+    await page.waitForSelector('#roleSwitcher', { timeout: 15000 });
+    await page.selectOption('#roleSwitcher', 'auditor');
+    await page.click('#nav-audit');
+
     const otsStatus = page.locator('#otsStatusText');
     await expect(otsStatus).toContainText('Digest Mismatch / Stale Proof', { timeout: 10000 });
     await expect(otsStatus).toContainText('571e3f633093');
