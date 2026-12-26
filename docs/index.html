@@ -34,21 +34,24 @@
         <a href="app.html" class="btn btn-primary btn-sm">Open Wallet →</a>
       </div>
     </div>
+
+    <!-- Optional On-Demand Local Node Drawer (Lives inside sticky header so visible from any scroll position) -->
+    <div class="shell">
+      <section class="node-drawer" id="localNodeDrawer" aria-label="Connect local node">
+        <div class="node-row">
+          <input type="text" id="localRpcUrlInput" class="field-input" style="flex:1; min-width:220px;" aria-label="Local daemon RPC URL" value="http://127.0.0.1:9482" placeholder="http://127.0.0.1:9482">
+          <input type="password" id="localCookieInput" class="field-input" style="width:220px;" aria-label="Optional session cookie token" autocomplete="off" placeholder="Optional .cookie token">
+          <button type="button" class="btn btn-primary btn-sm" id="btnConnectLocalNode">Connect</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnDisconnectLocalNode">Use Archive</button>
+        </div>
+        <div class="node-status" id="localNodeStatus">
+          Connect to your local <code>greymisnomerd</code> node (loopback only, e.g. <code>127.0.0.1:9482</code>) to inspect live v2 UCOs.
+        </div>
+      </section>
+    </div>
   </header>
 
   <main class="shell">
-    <!-- Optional On-Demand Local Node Drawer (Zero requests on initial load) -->
-    <section class="node-drawer" id="localNodeDrawer" aria-label="Connect local node">
-      <div class="node-row">
-        <input type="text" id="localRpcUrlInput" class="field-input" style="flex:1; min-width:220px;" aria-label="Local daemon RPC URL" value="http://127.0.0.1:9482" placeholder="http://127.0.0.1:9482">
-        <input type="password" id="localCookieInput" class="field-input" style="width:220px;" aria-label="Optional session cookie token" autocomplete="off" placeholder="Optional .cookie token">
-        <button type="button" class="btn btn-primary btn-sm" id="btnConnectLocalNode">Connect</button>
-        <button type="button" class="btn btn-secondary btn-sm" id="btnDisconnectLocalNode">Use Archive</button>
-      </div>
-      <div class="node-status" id="localNodeStatus">
-        Connect to your local <code>greymisnomerd</code> node (loopback only, e.g. <code>127.0.0.1:9482</code>) to inspect live v2 UCOs.
-      </div>
-    </section>
 
     <!-- Intent-First Hero + Single Polymorphic Search / Proof Input -->
     <section class="hero">
@@ -63,7 +66,7 @@
           type="text"
           id="explorerSearchInput"
           class="search-input"
-          placeholder="Search project, credit ID, beneficiary, hash — or paste a QR PoO bundle"
+          placeholder="Search project, credit ID, hash, or QR bundle"
           aria-label="Search ledger or paste QR PoO JSON bundle"
           autocomplete="off"
         >
@@ -130,7 +133,8 @@
             <span class="trust-pill" id="pillOts">Bitcoin .ots: <strong>Checking…</strong></span>
             <span class="trust-pill" id="pillMirrors">Mirrors: <strong>—</strong></span>
           </div>
-          <span class="btn btn-secondary btn-sm">Inspect Proofs</span>
+          <span class="btn btn-secondary btn-sm trust-toggle-closed">Inspect Proofs</span>
+          <span class="btn btn-secondary btn-sm trust-toggle-open">Hide Proofs</span>
         </summary>
         <div class="trust-body" id="trustBody">
           <div class="muted" style="font-size:0.84rem;">Loading cryptographic proof summary…</div>
