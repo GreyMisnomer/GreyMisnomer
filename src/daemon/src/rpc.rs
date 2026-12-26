@@ -8,7 +8,7 @@ use crate::chain_commit::sequence_and_commit_tx;
 use crate::storage::ChainStorage;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -169,11 +169,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/tx/submit", post(submit_tx))
         .route("/v1/events/subscribe", get(subscribe_events))
         .route("/v1/p2p/ws", get(p2p_ws_from_app))
-        .layer(cors)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
         ))
+        .layer(cors)
         .with_state(state)
 }
 
@@ -204,31 +204,74 @@ pub async fn start_p2p_ws_server(
 // Bearer & Cookie Auth Middleware
 // ---------------------------------------------------------------------------
 
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn decode_base64_std(input: &str) -> Option<Vec<u8>> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let bytes = input.as_bytes();
+    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
+    for chunk in bytes.as_chunks::<4>().0 {
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2])?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3])?;
+                out.push((c << 6) | d);
+            }
+        } else if chunk[3] != b'=' {
+            return None;
+        }
+    }
+    Some(out)
+}
+
 async fn auth_middleware(
     State(state): State<AppState>,
     headers: HeaderMap,
     request: axum::extract::Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
-    if request.uri().path() == "/v1/p2p/ws" {
+    if request.method() == Method::OPTIONS || request.uri().path() == "/v1/p2p/ws" {
         return Ok(next.run(request).await);
     }
     if let Some(expected_token) = &state.cookie_token {
         let auth_header = headers.get("Authorization").and_then(|h| h.to_str().ok());
+        let expected_basic = format!("__cookie__:{expected_token}");
 
         let authorized = match auth_header {
             Some(val) if val.starts_with("Bearer ") => {
                 let token = val.strip_prefix("Bearer ").unwrap().trim();
-                token == expected_token
+                constant_time_eq(token.as_bytes(), expected_token.as_bytes())
             }
             Some(val) if val.starts_with("Basic ") => {
-                // Bitcoin Core compatible basic auth: __cookie__:<token>
-                if let Ok(decoded) = hex::decode(val.strip_prefix("Basic ").unwrap().trim()) {
-                    let s = String::from_utf8_lossy(&decoded);
-                    s.ends_with(expected_token)
-                } else {
-                    false
-                }
+                let b64 = val.strip_prefix("Basic ").unwrap().trim();
+                decode_base64_std(b64)
+                    .map(|decoded| constant_time_eq(&decoded, expected_basic.as_bytes()))
+                    .unwrap_or(false)
             }
             _ => false,
         };
@@ -843,6 +886,70 @@ mod tests {
         let mp_body = mp_resp.into_body().collect().await.unwrap().to_bytes();
         let mp_json: MempoolStatusResponse = serde_json::from_slice(&mp_body).unwrap();
         assert_eq!(mp_json.count, 0);
+
+        // 10. CORS preflight OPTIONS must pass without Authorization even when cookie auth is enabled
+        let opt_req = Request::builder()
+            .method(Method::OPTIONS)
+            .uri("/v1/chain/status")
+            .header("Origin", "http://127.0.0.1:8099")
+            .header("Access-Control-Request-Method", "GET")
+            .header("Access-Control-Request-Headers", "authorization")
+            .body(Body::empty())
+            .unwrap();
+        let opt_resp = app.clone().oneshot(opt_req).await.unwrap();
+        assert_eq!(opt_resp.status(), StatusCode::OK);
+        assert_eq!(
+            opt_resp
+                .headers()
+                .get("access-control-allow-origin")
+                .and_then(|v| v.to_str().ok()),
+            Some("*")
+        );
+
+        // 11. 401 response must still include CORS header so browser clients see HTTP 401
+        let unauth_cors_req = Request::builder()
+            .uri("/v1/chain/status")
+            .header("Origin", "http://127.0.0.1:8099")
+            .body(Body::empty())
+            .unwrap();
+        let unauth_cors_resp = app.clone().oneshot(unauth_cors_req).await.unwrap();
+        assert_eq!(unauth_cors_resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            unauth_cors_resp
+                .headers()
+                .get("access-control-allow-origin")
+                .and_then(|v| v.to_str().ok()),
+            Some("*")
+        );
+
+        // 12. Valid Basic base64("__cookie__:secret123") passes; old hex/suffix bypass fails
+        // "__cookie__:secret123" in standard base64 = "X19jb29raWVfXzpzZWNyZXQxMjM="
+        let basic_ok_req = Request::builder()
+            .uri("/v1/chain/status")
+            .header("Authorization", "Basic X19jb29raWVfXzpzZWNyZXQxMjM=")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(basic_ok_req).await.unwrap().status(),
+            StatusCode::OK
+        );
+
+        let basic_hex_bad_req = Request::builder()
+            .uri("/v1/chain/status")
+            .header(
+                "Authorization",
+                format!("Basic {}", hex::encode("xsecret123")),
+            )
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone()
+                .oneshot(basic_hex_bad_req)
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
 
         // Clean up
         let _ = fs::remove_dir_all(db_path.parent().unwrap());

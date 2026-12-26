@@ -47,6 +47,11 @@ test.describe('Public Ledger Explorer Gateway (docs/index.html)', () => {
     await expect(results).toContainText('1 verified match');
     await expect(results).toContainText('Infosys Bangalore Campus Scope 2 Offset');
 
+    // Internal JSON key names like "payload" must NOT match data search
+    await page.fill('#explorerSearchInput', 'payload');
+    await page.click('#btnExplorerSearch');
+    await expect(results).toContainText('No matches for');
+
     // XSS payload must render as plain text, never execute
     await page.fill('#explorerSearchInput', '<img src=x onerror="window.__xss=1">');
     await page.click('#btnExplorerSearch');
@@ -73,6 +78,7 @@ test.describe('Public Ledger Explorer Gateway (docs/index.html)', () => {
     await page.click('#btnExplorerSearch');
     await expect(results).toContainText('QR Proof-of-Offset Bundle Detected');
     await expect(results).toContainText('1.5 tCO2e');
+    await expect(page.locator('#qrQuorumInput')).toBeVisible();
     await page.click('#searchResults button:has-text("Verify in WASM")');
     await expect(page.locator('#qrVerifyOutcome')).toContainText('Provide at least 1 pinned witness');
   });
@@ -129,13 +135,22 @@ test.describe('Public Ledger Explorer Gateway (docs/index.html)', () => {
 
     await expect(page.locator('#sourcePillLabel')).toContainText('Live Node');
     await expect(page.locator('#statEvents')).toHaveText('3');
+    await expect(page.locator('#statIssuedLabel')).toHaveText('Active Credits');
     await expect(page.locator('#statIssued')).toHaveText('2.5 t');
+    await expect(page.locator('#statOtsLabel')).toHaveText('Connected Peers');
     await expect(page.locator('#statOts')).toContainText('1 peer');
 
     // BigInt-safe search over live UCO
     await page.fill('#explorerSearchInput', 'SOLAR-LIVE-01');
     await page.click('#btnExplorerSearch');
     await expect(page.locator('#searchResults')).toContainText('2.5 tCO2e active');
+
+    // Live node with 0 active UCOs must show honest empty state, NOT v1 archive rows
+    await page.route('http://127.0.0.1:9482/v1/ucos', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    });
+    await page.click('#btnConnectLocalNode');
+    await expect(page.locator('#activityFeed')).toContainText('0 active UCO outputs yet');
 
     // Switch back to 401 and verify clear .cookie message
     await page.route('http://127.0.0.1:9482/v1/chain/status', async (route) => {

@@ -304,14 +304,47 @@ function ucoMatchesQuery(uco, needle) {
   return hay.includes(needle);
 }
 
+function entryMatchesQuery(entry, needle) {
+  const p = entry.payload || {};
+  const hay = [
+    entry.seq,
+    entry.type,
+    entry.hash,
+    entry.prev_hash,
+    p.chain_name,
+    p.authority,
+    p.sequencer,
+    p.label,
+    p.vvb,
+    p.project_id,
+    p.credit_id,
+    p.jurisdiction,
+    p.market_scope,
+    p.methodology_hash,
+    p.merkle_root,
+    p.initial_owner,
+    p.new_owner,
+    p.beneficiary,
+    p.claim_type,
+    p.range_start,
+    p.range_end,
+  ]
+    .filter((v) => v !== undefined && v !== null && v !== '')
+    .join(' ')
+    .toLowerCase();
+  return hay.includes(needle);
+}
+
 function renderStats() {
   const s = state.summary;
   const eventsEl = document.getElementById('statEvents');
   const eventsNote = document.getElementById('statEventsNote');
+  const issuedLabel = document.getElementById('statIssuedLabel');
   const issuedEl = document.getElementById('statIssued');
   const issuedNote = document.getElementById('statIssuedNote');
   const retiredEl = document.getElementById('statRetired');
   const retiredNote = document.getElementById('statRetiredNote');
+  const otsLabel = document.getElementById('statOtsLabel');
   const otsEl = document.getElementById('statOts');
   const otsNote = document.getElementById('statOtsNote');
 
@@ -324,6 +357,7 @@ function renderStats() {
     for (const u of state.liveUcos) {
       totalMicro += typeof u.microUnits === 'bigint' ? u.microUnits : 0n;
     }
+    issuedLabel.textContent = 'Active Credits';
     issuedEl.textContent = `${formatMicroUnitsToCredits(totalMicro)} t`;
     issuedEl.className = 'stat-value';
     issuedNote.textContent = `${state.liveUcos.length} active UCO output(s)`;
@@ -332,12 +366,15 @@ function renderStats() {
     retiredEl.className = 'stat-value';
     retiredNote.textContent = 'Permanent PoO retirements';
 
+    otsLabel.textContent = 'Connected Peers';
     otsEl.textContent = `${state.livePeers.length} peer(s)`;
     otsEl.className = 'stat-value ok';
     otsNote.textContent = 'Live P2P node connected (:9482)';
     return;
   }
 
+  issuedLabel.textContent = 'Credits Issued';
+  otsLabel.textContent = 'Bitcoin Anchor';
   if (!s) return;
 
   eventsEl.textContent = formatNumber(s.events_count);
@@ -377,8 +414,18 @@ function renderFeed() {
   const meta = document.getElementById('activityMeta');
   clear(container);
 
-  if (state.liveStatus && state.liveUcos.length > 0) {
+  if (state.liveStatus) {
     meta.textContent = `Live node :9482 · ${state.liveUcos.length} active v2 UCO(s)`;
+    if (state.liveUcos.length === 0) {
+      container.appendChild(
+        el('div', {
+          className: 'result-empty',
+          style: 'padding:1.25rem;',
+          textContent: 'Connected to live node (:9482) — 0 active UCO outputs yet. Mint a credit via CLI or Wallet to see it here.',
+        })
+      );
+      return;
+    }
     for (const uco of state.liveUcos) {
       container.appendChild(buildUcoAccordion(uco));
     }
@@ -489,15 +536,23 @@ function renderTrustStrip() {
   if (state.manifest && state.manifest.mirrors) {
     const m = state.manifest.mirrors;
     if (m.ipfs && m.ipfs.events_cid) {
-      linkRow.appendChild(
-        el('a', {
-          className: 'btn btn-secondary btn-sm',
-          href: `https://dweb.link/ipfs/${m.ipfs.events_cid}`,
-          target: '_blank',
-          rel: 'noopener',
-          textContent: `IPFS Mirror (${shortHex(m.ipfs.events_cid, 10, 6)})`,
-        })
-      );
+      const gateways = Array.isArray(m.ipfs.gateways) && m.ipfs.gateways.length > 0
+        ? m.ipfs.gateways
+        : ['https://dweb.link/ipfs/', 'https://ipfs.io/ipfs/'];
+      for (const gw of gateways.slice(0, 2)) {
+        let host = gw;
+        try { host = new URL(gw).hostname; } catch {}
+        linkRow.appendChild(
+          el('a', {
+            className: 'btn btn-secondary btn-sm',
+            href: `${gw}${m.ipfs.events_cid}`,
+            target: '_blank',
+            rel: 'noopener',
+            title: 'Public IPFS gateways may rate-limit (HTTP 429)',
+            textContent: `IPFS (${host})`,
+          })
+        );
+      }
     }
     if (m.archive_org && m.archive_org.snapshot_url) {
       linkRow.appendChild(
@@ -528,12 +583,13 @@ function renderQrInspector(rawBundle, panel) {
     return;
   }
 
+  const utf8Bytes = new TextEncoder().encode(rawBundle).length;
   const poo = parsed.poo_spv_proof && parsed.poo_spv_proof.poo ? parsed.poo_spv_proof.poo : null;
   const info = el('div', { className: 'result-item' }, [
     el('div', { className: 'kv-grid' }, [
       el('div', { className: 'kv' }, [
-        el('span', { className: 'kv-k', textContent: 'Bundle Size' }),
-        el('span', { className: 'kv-v', textContent: `${rawBundle.length} bytes (limit 2048 B)` }),
+        el('span', { className: 'kv-k', textContent: 'Bundle Size (UTF-8)' }),
+        el('span', { className: 'kv-v', textContent: `${utf8Bytes} bytes (limit 2048 B)` }),
       ]),
       el('div', { className: 'kv' }, [
         el('span', { className: 'kv-k', textContent: 'Height / Version' }),
@@ -566,6 +622,15 @@ function renderQrInspector(rawBundle, panel) {
     id: 'qrWitnessInput',
     value: '{}',
   });
+  const quorumInput = el('input', {
+    className: 'field-input',
+    type: 'number',
+    min: '1',
+    max: '5',
+    value: '1',
+    id: 'qrQuorumInput',
+    'aria-label': 'Witness quorum k',
+  });
   const outcome = el('div', { className: 'result-empty', id: 'qrVerifyOutcome', style: 'margin-top:0.65rem;' });
   const btn = el('button', {
     className: 'btn btn-primary btn-sm',
@@ -575,11 +640,13 @@ function renderQrInspector(rawBundle, panel) {
       try {
         const witJson = witInput.value.trim() || '{}';
         const witCount = Object.keys(JSON.parse(witJson)).length;
-        const cosigCount = Array.isArray(parsed.c2sp_cosigs) ? parsed.c2sp_cosigs.length : 0;
-        if (witCount === 0) {
-          throw new Error('Provide at least 1 pinned witness public key to verify quorum.');
+        const quorum = Number.parseInt(quorumInput.value, 10);
+        if (!Number.isInteger(quorum) || quorum < 1) {
+          throw new Error('Quorum k must be at least 1.');
         }
-        const quorum = Math.min(witCount, Math.max(1, cosigCount));
+        if (witCount < quorum) {
+          throw new Error(`Provide at least ${quorum} pinned witness public key(s) to verify quorum.`);
+        }
         const res = JSON.parse(
           verify_qr_poo_bundle_wasm(rawBundle, seqInput.value.trim(), witJson, quorum)
         );
@@ -595,6 +662,7 @@ function renderQrInspector(rawBundle, panel) {
   const controls = el('div', { className: 'qr-verify-controls' }, [
     el('label', { className: 'field-label' }, ['Pinned Sequencer PubKey', seqInput]),
     el('label', { className: 'field-label' }, ['Pinned Witness Keys JSON', witInput]),
+    el('label', { className: 'field-label' }, ['Quorum k', quorumInput]),
     btn,
   ]);
 
@@ -636,9 +704,7 @@ function runSearch(rawQuery) {
   }
 
   const needle = q.toLowerCase();
-  const matchingEvents = state.entries.filter((e) =>
-    JSON.stringify(e).toLowerCase().includes(needle)
-  );
+  const matchingEvents = state.entries.filter((e) => entryMatchesQuery(e, needle));
   const matchingUcos = state.liveUcos.filter((u) => ucoMatchesQuery(u, needle));
   const total = matchingEvents.length + matchingUcos.length;
 

@@ -359,7 +359,7 @@ code, .mono {
 
 .qr-verify-controls {
   display: grid;
-  grid-template-columns: 1fr 1fr auto;
+  grid-template-columns: 1fr 1fr 84px auto;
   gap: 0.5rem;
   margin-top: 0.75rem;
   align-items: end;
@@ -433,6 +433,7 @@ code, .mono {
 /* ── Sections ───────────────────────────────────────────────────────── */
 .section {
   margin: 2.25rem 0;
+  scroll-margin-top: 84px;
 }
 
 .section-bar {
