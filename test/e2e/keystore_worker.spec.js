@@ -66,7 +66,7 @@ test.describe('RFC-006 Sovereign Enclave: Encrypted Vault (.gmkey) & Background 
   });
 
   test('Encrypted Client Vault (.gmkey): Generation, Passphrase Protection, Tamper Rejection, and Reload Persistence', async ({ page }) => {
-    await page.goto('/app.html');
+    await page.goto('/app.html#sandbox');
     await page.waitForSelector('#roleSwitcher', { timeout: 15000 });
 
     // 1. Open Key Manager

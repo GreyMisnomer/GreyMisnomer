@@ -3,7 +3,7 @@ const { test, expect } = require('@playwright/test');
 test.describe('RFC-006 Sovereign Key Manager & In-Browser Intent Signer', () => {
 
   test('Key Manager opens, switches preset identities, and generates new Ed25519 keypair', async ({ page }) => {
-    await page.goto('/app.html');
+    await page.goto('/app.html#sandbox');
     await page.waitForSelector('#roleSwitcher', { timeout: 15000 });
 
     // Open Key Manager modal
@@ -32,7 +32,7 @@ test.describe('RFC-006 Sovereign Key Manager & In-Browser Intent Signer', () => 
   });
 
   test('Signer view: Select Infosys, sign valid Transfer intent, verify WASM pre-flight simulation and canonical line', async ({ page }) => {
-    await page.goto('/app.html');
+    await page.goto('/app.html#sandbox');
     await page.waitForSelector('#roleSwitcher', { timeout: 15000 });
 
     // Ensure Infosys is the selected key
@@ -72,7 +72,7 @@ test.describe('RFC-006 Sovereign Key Manager & In-Browser Intent Signer', () => 
   });
 
   test('Signer view: Rejects unauthorized transfer when non-owner attempts to sign', async ({ page }) => {
-    await page.goto('/app.html');
+    await page.goto('/app.html#sandbox');
     await page.waitForSelector('#roleSwitcher', { timeout: 15000 });
 
     // Switch active key to Tata Solar (who is NOT current owner of CC-IN-SOLAR-2026-001 at op_index 2)
@@ -103,7 +103,7 @@ test.describe('RFC-006 Sovereign Key Manager & In-Browser Intent Signer', () => 
   });
 
   test('Signer view: Burn / Retire form simulation and op_index replay prevention', async ({ page }) => {
-    await page.goto('/app.html');
+    await page.goto('/app.html#sandbox');
     await page.waitForSelector('#roleSwitcher', { timeout: 15000 });
 
     // Ensure Infosys is the selected key
@@ -140,7 +140,7 @@ test.describe('RFC-006 Sovereign Key Manager & In-Browser Intent Signer', () => 
   });
 
   test('Encrypted Client Vault: Save key with passphrase, reject wrong passphrase on unlock, unlock with correct passphrase, and persist across page reload', async ({ page }) => {
-    await page.goto('/app.html');
+    await page.goto('/app.html#sandbox');
     await page.waitForSelector('#roleSwitcher', { timeout: 15000 });
 
     // Open Key Manager

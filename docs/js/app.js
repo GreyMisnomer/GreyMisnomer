@@ -50,9 +50,10 @@
     let projects = [];       // { id, name, tech, jurisdiction, org, expectedCredits, lat, lng, status, mrvCommitted, poiIssued }
     let mintedBatches = [];  // { creditId, projectId, owner, totalCredits, originalStart, originalEnd, poiStatus, listedOnMarket, listingPrice, pooReceipts }
     let globalNextSerial = 1000000;
-    let currentRole = 'admin';
-    let currentWallet = '0xProjectOwner';
-    let currentOrg = 'ABC Solar Energy Pvt. Ltd.';
+    let currentRole = 'viewer';
+    let currentWallet = 'Public Visitor';
+    let currentOrg = 'Public Visitor (Read-Only)';
+    let customKeyLabelActive = false;
 
     function createEmptyState(icon, title, desc) {
       const div = document.createElement('div');
@@ -295,18 +296,106 @@
       refreshDashboard();
       verifyPublicLedger();
       initMempoolTracker();
-      probeDaemonStatus();
+      handleHashRoute();
+      window.addEventListener('hashchange', handleHashRoute);
     });
 
     // ══════════════════════════════════════════════════════════════════
-    //  NAVIGATION
+    //  NAVIGATION & DEEP-LINK HASH ROUTER
     // ══════════════════════════════════════════════════════════════════
     let currentView = 'dashboard';
+    let publicLedgerSummaryCache = null;
 
-    function navigate(view) {
-      const navItem = document.getElementById(`nav-${view}`);
-      if (navItem && navItem.classList.contains('locked')) {
-        showToast('This module is not available for your current role.');
+    const VIEW_LABELS = {
+      dashboard: 'Overview',
+      governance: 'Rules & Standards',
+      projects: 'My Projects',
+      mrv: 'Submit Evidence',
+      verification: 'Pending Reviews',
+      registry: 'Issued Credits',
+      marketplace: 'Marketplace',
+      portfolio: 'My Portfolio',
+      audit: 'Ledger & Proofs',
+      admin: 'Sandbox Settings',
+      signer: 'Sign Action',
+    };
+
+    const ROLE_PROFILES = {
+      viewer:    { label: 'Public Viewer',       wallet: 'Public Visitor',                 org: 'Public Visitor (Read-Only)',    readonly: true,  canKeys: false, canQueue: false, badge: 'Read-Only Public View' },
+      developer: { label: 'Project Developer',   wallet: 'ABC Solar Energy Pvt. Ltd.',     org: 'ABC Solar Energy Pvt. Ltd.',    readonly: false, canKeys: true,  canQueue: true,  badge: 'Sandbox · Project Developer' },
+      validator: { label: 'Validator / Verifier',wallet: 'Bureau of Energy Efficiency',    org: 'Bureau of Energy Efficiency',   readonly: false, canKeys: true,  canQueue: false, badge: 'Sandbox · Verifier (VVB)' },
+      buyer:     { label: 'Corporate Buyer',     wallet: 'GreenCorp Industries',           org: 'GreenCorp Industries',          readonly: false, canKeys: true,  canQueue: true,  badge: 'Sandbox · Corporate Buyer' },
+      auditor:   { label: 'Independent Auditor', wallet: 'Independent Audit Firm',         org: 'Independent Audit Firm',        readonly: true,  canKeys: false, canQueue: false, badge: 'Read-Only · Independent Auditor' },
+      admin:     { label: 'Admin (Full Sandbox)',wallet: 'ABC Solar Energy Pvt. Ltd.',     org: 'ABC Solar Energy Pvt. Ltd.',    readonly: false, canKeys: true,  canQueue: true,  badge: 'Sandbox · Full Access' },
+    };
+
+    const VIEW_REQUIRED_ROLE = {
+      projects: 'developer',
+      mrv: 'developer',
+      verification: 'validator',
+      governance: 'validator',
+      portfolio: 'buyer',
+      signer: 'developer',
+      admin: 'admin',
+    };
+
+    function showAccessMessage(title, desc, buttons) {
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+      const viewEl = document.getElementById('view-access-message');
+      if (viewEl) viewEl.classList.add('active');
+      const titleEl = document.getElementById('accessCardTitle');
+      const descEl = document.getElementById('accessCardDesc');
+      const actionsEl = document.getElementById('accessCardActions');
+      if (titleEl) titleEl.textContent = title;
+      if (descEl) descEl.textContent = desc;
+      if (actionsEl) {
+        while (actionsEl.firstChild) actionsEl.removeChild(actionsEl.firstChild);
+        buttons.forEach(b => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = b.primary ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+          btn.textContent = b.label;
+          btn.addEventListener('click', b.onClick);
+          actionsEl.appendChild(btn);
+        });
+      }
+      currentView = 'access-message';
+    }
+
+    function navigate(view, opts = {}) {
+      const allowed = roleAccess[currentRole] || [];
+      if (!VIEW_LABELS[view]) {
+        showAccessMessage(
+          `Page Not Found (#${view})`,
+          'This link does not match any screen in GreyMisnomer.',
+          [{ label: 'Go to Overview', primary: true, onClick: () => navigate('dashboard') }]
+        );
+        return;
+      }
+      if (!allowed.includes(view)) {
+        const reqRole = VIEW_REQUIRED_ROLE[view] || 'admin';
+        const reqLabel = ROLE_PROFILES[reqRole] ? ROLE_PROFILES[reqRole].label : reqRole;
+        if (!opts.fromHash) {
+          showToast('This module is not available for your current role.');
+        } else {
+          showAccessMessage(
+            `Restricted Page: ${VIEW_LABELS[view]}`,
+            `This screen is only available to ${reqLabel} (or Admin Sandbox). Switch roles to continue, or return to Overview.`,
+            [
+              {
+                label: `Switch to ${reqLabel}`,
+                primary: true,
+                onClick: () => {
+                  const sel = document.getElementById('roleSwitcher');
+                  if (sel) sel.value = reqRole;
+                  switchRole(reqRole, { targetView: view });
+                },
+              },
+              { label: 'Back to Overview', primary: false, onClick: () => navigate('dashboard') },
+            ]
+          );
+        }
         return;
       }
       document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
@@ -314,6 +403,9 @@
       document.getElementById(`view-${view}`).classList.add('active');
       document.getElementById(`nav-${view}`).classList.add('active');
       currentView = view;
+      if (opts.updateHash && window.location.hash !== `#${view}`) {
+        history.replaceState(null, '', `#${view}`);
+      }
 
       // Refresh dynamic views
       if (view === 'dashboard') refreshDashboard();
@@ -330,42 +422,106 @@
     }
     window.navigate = navigate;
 
+    function handleHashRoute() {
+      const raw = (window.location.hash || '').replace(/^#/, '').trim().toLowerCase();
+      if (!raw || raw === 'explore' || raw === 'dashboard') {
+        navigate('dashboard');
+        return;
+      }
+      if (raw === 'verify') {
+        navigate('audit', { fromHash: true });
+        return;
+      }
+      if (raw === 'wallet') {
+        navigate('dashboard');
+        openDaemonModal();
+        switchDaemonTab('ucos');
+        return;
+      }
+      if (raw === 'sandbox') {
+        const sel = document.getElementById('roleSwitcher');
+        if (sel) sel.value = 'admin';
+        switchRole('admin', { targetView: 'dashboard' });
+        return;
+      }
+      navigate(raw, { fromHash: true });
+    }
+    window.handleHashRoute = handleHashRoute;
+
     // ══════════════════════════════════════════════════════════════════
-    //  ROLE MANAGEMENT
+    //  ROLE MANAGEMENT (Strict Role-Only Visibility)
     // ══════════════════════════════════════════════════════════════════
     const roleAccess = {
-      admin:     ['dashboard','governance','projects','mrv','verification','registry','marketplace','portfolio','audit','admin','signer'],
-      developer: ['dashboard','projects','mrv','registry','marketplace','portfolio','audit','signer'],
-      validator: ['dashboard','governance','verification','registry','audit','signer'],
-      buyer:     ['dashboard','marketplace','portfolio','registry','audit','signer'],
-      auditor:   ['dashboard','registry','audit','signer']
+      viewer:    ['dashboard', 'registry', 'marketplace', 'audit'],
+      developer: ['dashboard', 'projects', 'mrv', 'registry', 'marketplace', 'audit', 'signer'],
+      validator: ['dashboard', 'governance', 'verification', 'registry', 'audit'],
+      buyer:     ['dashboard', 'marketplace', 'portfolio', 'audit', 'signer'],
+      auditor:   ['dashboard', 'registry', 'audit'],
+      admin:     ['dashboard', 'governance', 'projects', 'mrv', 'verification', 'registry', 'marketplace', 'portfolio', 'audit', 'admin', 'signer'],
     };
 
-    function switchRole(role) {
+    function switchRole(role, opts = {}) {
+      if (!roleAccess[role]) role = 'viewer';
       currentRole = role;
-      // Change wallet identity based on role
-      if (role === 'buyer') { currentWallet = '0xCorporateBuyer'; currentOrg = 'GreenCorp Industries'; }
-      else if (role === 'validator') { currentWallet = '0xValidator_VVB'; currentOrg = 'Bureau of Energy Efficiency'; }
-      else if (role === 'auditor') { currentWallet = '0xAuditor'; currentOrg = 'Independent Audit Firm'; }
-      else { currentWallet = '0xProjectOwner'; currentOrg = 'ABC Solar Energy Pvt. Ltd.'; }
-      document.getElementById('admin-wallet').value = currentWallet;
-      document.getElementById('admin-org').value = currentOrg;
+      const profile = ROLE_PROFILES[role] || ROLE_PROFILES.viewer;
+      currentWallet = profile.wallet;
+      currentOrg = profile.org;
+      const wInput = document.getElementById('admin-wallet');
+      const oInput = document.getElementById('admin-org');
+      if (wInput) wInput.value = currentWallet;
+      if (oInput) oInput.value = currentOrg;
+      if (!customKeyLabelActive) {
+        const topLbl = document.getElementById('topbarKeyLabel');
+        if (topLbl) topLbl.textContent = profile.label;
+      }
+      const sel = document.getElementById('roleSwitcher');
+      if (sel && sel.value !== role) sel.value = role;
+
       applyRolePermissions();
-      // Navigate to dashboard if current view is locked
       const allowed = roleAccess[role] || [];
-      if (!allowed.includes(currentView)) navigate('dashboard');
+      if (opts.targetView && allowed.includes(opts.targetView)) {
+        navigate(opts.targetView);
+      } else if (!allowed.includes(currentView)) {
+        navigate('dashboard');
+      }
       refreshDashboard();
     }
     window.switchRole = switchRole;
 
     function applyRolePermissions() {
       const allowed = roleAccess[currentRole] || [];
+      const profile = ROLE_PROFILES[currentRole] || ROLE_PROFILES.viewer;
       const allViews = ['dashboard','governance','projects','mrv','verification','registry','marketplace','portfolio','audit','admin','signer'];
       allViews.forEach(v => {
         const nav = document.getElementById(`nav-${v}`);
         if (!nav) return;
         if (allowed.includes(v)) nav.classList.remove('locked');
         else nav.classList.add('locked');
+      });
+
+      const navMempool = document.getElementById('nav-mempool');
+      if (navMempool) {
+        if (profile.canQueue) navMempool.classList.remove('locked');
+        else navMempool.classList.add('locked');
+      }
+
+      const btnKeys = document.getElementById('btnKeyManager');
+      if (btnKeys) btnKeys.classList.toggle('role-hidden', !profile.canKeys);
+      const btnQueue = document.getElementById('btnMempoolTracker');
+      if (btnQueue) btnQueue.classList.toggle('role-hidden', !profile.canQueue);
+
+      const modeBadge = document.getElementById('modeBadge');
+      if (modeBadge) {
+        modeBadge.textContent = profile.badge;
+        modeBadge.className = profile.readonly ? 'demo-badge readonly' : 'demo-badge';
+      }
+
+      // Hide sidebar section headings when every item inside is hidden
+      document.querySelectorAll('.sidebar .nav-section').forEach(section => {
+        const visibleCount = Array.from(section.querySelectorAll('.nav-item'))
+          .filter(item => !item.classList.contains('locked')).length;
+        if (visibleCount === 0) section.classList.add('empty-section');
+        else section.classList.remove('empty-section');
       });
     }
 
@@ -1274,7 +1430,7 @@
       addKv('Credit', batch.creditId, 'blue');
       addKv('Project', batch.projectName);
       addKv('Seller', previousOwner, 'red');
-      addKv('Buyer', `${currentWallet} (${currentOrg})`, 'green');
+      addKv('Buyer', currentOrg, 'green');
       addKv('Quantity', `${activeCredits.toLocaleString()} tCO2e`, 'green');
       addKv('Unit Price', `₹${batch.listingPrice}/tCO2e`);
       addKv('Total Cost', `₹${totalCost}`, 'green', 'border-top:1px solid var(--border);padding-top:0.6rem;');
@@ -1782,6 +1938,19 @@
         chainEl.style.color = summary.chain_valid ? 'var(--green)' : 'var(--red)';
       }
 
+      publicLedgerSummaryCache = summary;
+      const pubEv = document.getElementById('dash-pub-events');
+      const pubAct = document.getElementById('dash-pub-active');
+      const pubRet = document.getElementById('dash-pub-retired');
+      const pubSt = document.getElementById('dash-pub-status');
+      if (pubEv) pubEv.textContent = String(summary.events_count);
+      if (pubAct) pubAct.textContent = Number(summary.active_credits).toLocaleString();
+      if (pubRet) pubRet.textContent = Number(summary.retired_credits).toLocaleString();
+      if (pubSt) {
+        pubSt.textContent = summary.chain_valid ? 'Verified ✓' : 'Invalid';
+        pubSt.style.color = summary.chain_valid ? 'var(--green)' : 'var(--red)';
+      }
+
       const countEl = document.getElementById('ledgerEventsCount');
       if (countEl) countEl.textContent = summary.events_count;
 
@@ -2222,7 +2391,87 @@
     // ══════════════════════════════════════════════════════════════════
     //  DASHBOARD REFRESH
     // ══════════════════════════════════════════════════════════════════
+    function renderRoleGuideCards() {
+      const container = document.getElementById('dashRoleActions');
+      if (!container) return;
+      while (container.firstChild) container.removeChild(container.firstChild);
+      const cardsByRole = {
+        viewer: [
+          { title: 'Browse Verified Ledger', body: 'Inspect every issued, transferred, and retired credit directly in your browser.', action: 'Open Ledger & Proofs', onClick: () => navigate('audit') },
+          { title: 'Browse Marketplace', body: 'See carbon credits listed for sale without signing in or connecting a wallet.', action: 'View Marketplace', onClick: () => navigate('marketplace') },
+          { title: 'Try a Registry Role', body: 'Switch to Developer, Verifier, or Corporate Buyer to walk through the full demo flow.', action: 'Open Developer Sandbox', onClick: () => switchRole('developer', { targetView: 'projects' }) },
+        ],
+        developer: [
+          { title: '1. Register a Project', body: 'Create a solar, wind, or cookstove project to track verified reductions.', action: 'My Projects', onClick: () => navigate('projects') },
+          { title: '2. Submit Evidence', body: 'Upload project monitoring data for independent validator review.', action: 'Submit Evidence', onClick: () => navigate('mrv') },
+          { title: '3. Issue & List Credits', body: 'After approval, mint credits and list them for buyers.', action: 'My Credits', onClick: () => navigate('registry') },
+        ],
+        validator: [
+          { title: '1. Review Submissions', body: 'Check pending project evidence awaiting independent approval.', action: 'Pending Reviews', onClick: () => navigate('verification') },
+          { title: '2. Check Standards', body: 'Confirm methodology rules and approved standards.', action: 'Rules & Standards', onClick: () => navigate('governance') },
+          { title: '3. Verify Public Log', body: 'Audit historical records independently in read-only mode.', action: 'Ledger & Proofs', onClick: () => navigate('audit') },
+        ],
+        buyer: [
+          { title: '1. Buy Verified Credits', body: 'Browse available credits published by verified project developers.', action: 'Marketplace', onClick: () => navigate('marketplace') },
+          { title: '2. Retire & Get Certificate', body: 'Permanently retire credits and export a PDF or JSON certificate.', action: 'My Portfolio', onClick: () => navigate('portfolio') },
+          { title: '3. Verify Certificates', body: 'Confirm any retirement proof directly against the public ledger.', action: 'Verify Proofs', onClick: () => navigate('audit') },
+        ],
+        auditor: [
+          { title: '1. Audit Ledger Integrity', body: 'Independently replay the public log and confirm all protocol rules pass.', action: 'Ledger & Proofs', onClick: () => navigate('audit') },
+          { title: '2. Inspect Issued Credits', body: 'Read-only overview of all active and retired credit batches.', action: 'Issued Credits', onClick: () => navigate('registry') },
+          { title: '3. Check Live Node', body: 'Optionally connect your local desktop node to audit v2 records.', action: 'Connect Local Node', onClick: () => openDaemonModal() },
+        ],
+        admin: [
+          { title: 'Full Workflow Sandbox', body: 'Switch between all registry modules — projects, reviews, marketplace, portfolio, and audit.', action: 'My Projects', onClick: () => navigate('projects') },
+          { title: 'Live Node Workbench', body: 'Connect your local greymisnomerd node (:9482) to manage real v2 credits.', action: 'Open Node Panel', onClick: () => openDaemonModal() },
+          { title: 'Ledger & Proofs', body: 'Replay history, verify checkpoints, or test tamper detection.', action: 'Ledger & Proofs', onClick: () => navigate('audit') },
+        ],
+      };
+
+      const cards = cardsByRole[currentRole] || cardsByRole.viewer;
+      cards.forEach((c) => {
+        const card = document.createElement('div');
+        card.style.cssText = 'background:var(--bg);padding:1rem;border-radius:10px;border:1px solid var(--border);display:flex;flex-direction:column;gap:0.45rem;';
+        const h = document.createElement('strong');
+        h.style.color = 'var(--text)';
+        h.textContent = c.title;
+        const p = document.createElement('span');
+        p.style.cssText = 'color:var(--muted);font-size:0.84rem;line-height:1.45;flex:1;';
+        p.textContent = c.body;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-secondary btn-sm';
+        btn.style.alignSelf = 'flex-start';
+        btn.textContent = c.action;
+        btn.addEventListener('click', c.onClick);
+        card.appendChild(h);
+        card.appendChild(p);
+        card.appendChild(btn);
+        container.appendChild(card);
+      });
+    }
+
     function refreshDashboard() {
+      const hasSession = projects.length > 0 || mintedBatches.length > 0;
+      const profile = ROLE_PROFILES[currentRole] || ROLE_PROFILES.viewer;
+      const dashTitle = document.getElementById('dashTitle');
+      const dashDesc = document.getElementById('dashDesc');
+      if (dashTitle) {
+        dashTitle.textContent = currentRole === 'viewer'
+          ? 'Public Registry Overview'
+          : `${profile.label} Overview`;
+      }
+      if (dashDesc) {
+        dashDesc.textContent = currentRole === 'viewer'
+          ? 'Live read-only view of verified carbon credits. Switch roles above to test Developer, Verifier, Buyer, or Auditor workflows.'
+          : `Signed in as ${profile.org}. Only actions permitted for your role are shown.`;
+      }
+
+      const sessSec = document.getElementById('sessionMetricsSection');
+      if (sessSec) sessSec.style.display = (!profile.readonly || hasSession) ? 'block' : 'none';
+      const actCard = document.getElementById('recentActivityCard');
+      if (actCard) actCard.style.display = hasSession ? 'block' : 'none';
+
       document.getElementById('dash-projects').textContent = projects.length;
       let totalCredits = 0, totalRetired = 0;
       mintedBatches.forEach(b => {
@@ -2236,6 +2485,7 @@
       document.getElementById('badge-projects').textContent = projects.length;
       document.getElementById('badge-registry').textContent = mintedBatches.length;
       document.getElementById('badge-marketplace').textContent = mintedBatches.filter(b => b.listedOnMarket).length;
+      renderRoleGuideCards();
     }
 
     // ══════════════════════════════════════════════════════════════════

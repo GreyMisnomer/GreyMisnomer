@@ -3,7 +3,7 @@ const { test, expect } = require('@playwright/test');
 test.describe('Stage 2.7: In-Browser Mempool & Transaction Tracker ($0 Infrastructure)', () => {
 
   test('Topbar & Sidebar: Opens Mempool Tracker modal with filter tabs and badge counters', async ({ page }) => {
-    await page.goto('/app.html');
+    await page.goto('/app.html#sandbox');
     await page.waitForSelector('#roleSwitcher', { timeout: 15000 });
 
     // Verify topbar button exists and displays badge
@@ -58,7 +58,7 @@ test.describe('Stage 2.7: In-Browser Mempool & Transaction Tracker ($0 Infrastru
   });
 
   test('Sovereign Intent Builder: Direct Handoff to Mempool Tracker upon submission', async ({ page, context }) => {
-    await page.goto('/app.html');
+    await page.goto('/app.html#sandbox');
     await page.waitForSelector('#roleSwitcher', { timeout: 15000 });
 
     // Navigate to Sovereign Signer
@@ -107,7 +107,7 @@ test.describe('Stage 2.7: In-Browser Mempool & Transaction Tracker ($0 Infrastru
   });
 
   test('Mempool Controls: Demo Mode toggle & Refresh functionality', async ({ page }) => {
-    await page.goto('/app.html');
+    await page.goto('/app.html#sandbox');
     await page.waitForSelector('#roleSwitcher', { timeout: 15000 });
 
     // Open Mempool Modal

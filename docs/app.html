@@ -16,74 +16,77 @@
 <body>
 
   <!-- ═══ Left Sidebar Navigation ═══ -->
-  ﻿  <!-- Left Sidebar Navigation -->
   <aside class="sidebar">
     <div class="sidebar-brand">
-      <img src="GreyMisnomer_Logos/logo_256x256.png" alt="GreyMisnomer Logo" style="height: 48px; margin-bottom: 8px; border-radius: 8px;">
+      <img src="GreyMisnomer_Logos/logo_256x256.png" alt="GreyMisnomer Logo" style="height: 44px; margin-bottom: 8px; border-radius: 8px;">
       <h1>GreyMisnomer</h1>
       <div class="subtitle">Carbon Credit Registry</div>
     </div>
 
-    <div class="nav-section">
-      <div class="nav-section-title">Platform</div>
+    <div class="nav-section" data-section="overview">
+      <div class="nav-section-title">Overview</div>
       <div class="nav-item active" onclick="navigate('dashboard')" id="nav-dashboard">
-        <span class="nav-icon">📊</span> Dashboard
+        <span class="nav-icon">📊</span> Overview
       </div>
-      <div class="nav-item" onclick="navigate('governance')" id="nav-governance">
-        <span class="nav-icon">🏛️</span> Governance
-      </div>
-    </div>
-
-    <div class="nav-section">
-      <div class="nav-section-title">Supply Side</div>
-      <div class="nav-item" onclick="navigate('projects')" id="nav-projects">
-        <span class="nav-icon">🌳</span> Projects
-        <span class="nav-badge" id="badge-projects">0</span>
-      </div>
-      <div class="nav-item" onclick="navigate('mrv')" id="nav-mrv">
-        <span class="nav-icon">📡</span> MRV Data
-      </div>
-      <div class="nav-item" onclick="navigate('verification')" id="nav-verification">
-        <span class="nav-icon">✅</span> Verification
-        <span class="nav-badge" id="badge-verification" style="display:none">0</span>
-      </div>
-    </div>
-
-    <div class="nav-section">
-      <div class="nav-section-title">Registry</div>
       <div class="nav-item" onclick="navigate('registry')" id="nav-registry">
-        <span class="nav-icon">📦</span> Registry
+        <span class="nav-icon">📦</span> Issued Credits
         <span class="nav-badge" id="badge-registry">0</span>
       </div>
       <div class="nav-item" onclick="navigate('marketplace')" id="nav-marketplace">
         <span class="nav-icon">🛒</span> Marketplace
         <span class="nav-badge" id="badge-marketplace">0</span>
       </div>
+      <div class="nav-item" onclick="navigate('audit')" id="nav-audit">
+        <span class="nav-icon">🔎</span> Ledger &amp; Proofs
+      </div>
+    </div>
+
+    <div class="nav-section" data-section="developer">
+      <div class="nav-section-title">Project Work</div>
+      <div class="nav-item" onclick="navigate('projects')" id="nav-projects">
+        <span class="nav-icon">🌳</span> My Projects
+        <span class="nav-badge" id="badge-projects">0</span>
+      </div>
+      <div class="nav-item" onclick="navigate('mrv')" id="nav-mrv">
+        <span class="nav-icon">📡</span> Submit Evidence
+      </div>
+    </div>
+
+    <div class="nav-section" data-section="validator">
+      <div class="nav-section-title">Verification</div>
+      <div class="nav-item" onclick="navigate('verification')" id="nav-verification">
+        <span class="nav-icon">✅</span> Pending Reviews
+        <span class="nav-badge" id="badge-verification" style="display:none">0</span>
+      </div>
+      <div class="nav-item" onclick="navigate('governance')" id="nav-governance">
+        <span class="nav-icon">🏛️</span> Rules &amp; Standards
+      </div>
+    </div>
+
+    <div class="nav-section" data-section="buyer">
+      <div class="nav-section-title">My Account</div>
+      <div class="nav-item" onclick="navigate('portfolio')" id="nav-portfolio">
+        <span class="nav-icon">💼</span> My Portfolio
+      </div>
       <div class="nav-item" onclick="navigate('signer')" id="nav-signer">
-        <span class="nav-icon">✍️</span> Sovereign Signer
+        <span class="nav-icon">✍️</span> Sign Action
       </div>
       <div class="nav-item" onclick="openMempoolModal()" id="nav-mempool">
-        <span class="nav-icon">⚡</span> Mempool Tracker
+        <span class="nav-icon">⚡</span> Pending Queue
         <span class="nav-badge" id="badge-mempool" style="background:var(--amber); color:#000;">0</span>
       </div>
     </div>
 
-    <div class="nav-section">
-      <div class="nav-section-title">User</div>
-      <div class="nav-item" onclick="navigate('portfolio')" id="nav-portfolio">
-        <span class="nav-icon">💼</span> Portfolio
-      </div>
-      <div class="nav-item" onclick="navigate('audit')" id="nav-audit">
-        <span class="nav-icon">🔎</span> Audit
-      </div>
+    <div class="nav-section" data-section="admin">
+      <div class="nav-section-title">Admin</div>
       <div class="nav-item" onclick="navigate('admin')" id="nav-admin">
-        <span class="nav-icon">⚙️</span> Administration
+        <span class="nav-icon">⚙️</span> Sandbox Settings
       </div>
     </div>
 
     <div class="sidebar-footer">
-      Powered by <span style="color:var(--text);font-weight:600">WebAssembly</span><br>
-      Rust core &bull; RFC-001/002/003
+      Open-source &bull; Coinless<br>
+      <a href="https://github.com/GreyMisnomer/GreyMisnomer" target="_blank" rel="noopener" style="color:var(--blue);">GitHub &amp; Docs</a>
     </div>
   </aside>
 
@@ -92,37 +95,37 @@
   <div class="main-wrapper">
     <!-- Top Bar -->
     <header class="topbar">
-      <div class="demo-badge">🔥 LOCAL DEMO - Session State</div>
-      <div style="display:flex; gap: 1.5rem; align-items:center; flex-wrap:wrap;">
+      <div class="demo-badge readonly" id="modeBadge">Read-Only Public View</div>
+      <div class="topbar-controls">
         <button id="nodeStatusBadge" class="topbar-key-btn" onclick="openDaemonModal()" style="border-color: rgba(100, 116, 139, 0.4); background: rgba(100, 116, 139, 0.08);">
           <span class="key-dot" id="nodeStatusDot" style="background: var(--muted); box-shadow: none;"></span>
           <span id="nodeStatusIcon">🌐</span>
-          <span id="nodeStatusText">WASM Sandbox</span>
+          <span id="nodeStatusText">Public Archive</span>
         </button>
-        <button id="btnKeyManager" class="topbar-key-btn" onclick="openKeyManagerModal()">
+        <button id="btnKeyManager" class="topbar-key-btn" onclick="openKeyManagerModal()" style="display:none;">
           <span class="key-dot"></span>
           <span>🔑</span>
-          <span id="topbarKeyLabel">Actor: Loading...</span>
+          <span id="topbarKeyLabel">Identity</span>
         </button>
-        <button id="btnMempoolTracker" class="topbar-key-btn" onclick="openMempoolModal()" style="border-color: rgba(236, 178, 46, 0.4); background: rgba(236, 178, 46, 0.08);">
+        <button id="btnMempoolTracker" class="topbar-key-btn" onclick="openMempoolModal()" style="display:none; border-color: rgba(236, 178, 46, 0.4); background: rgba(236, 178, 46, 0.08);">
           <span class="key-dot" style="background: var(--amber); box-shadow: 0 0 6px var(--amber);"></span>
           <span>⚡</span>
-          <span>Mempool</span>
+          <span>Queue</span>
           <span id="topbarMempoolCount" class="badge" style="background:var(--amber); color:#000; font-size:0.68rem; padding:0.1rem 0.4rem; border-radius:10px; margin-left:0.25rem; font-weight:700;">0</span>
         </button>
         <div class="role-switcher">
-          <label>Role:</label>
+          <label for="roleSwitcher">Role:</label>
           <select id="roleSwitcher" onchange="switchRole(this.value)">
-            <option value="admin">⚙️ Admin (Full Access)</option>
+            <option value="viewer" selected>👀 Public Viewer (Read-Only)</option>
             <option value="developer">🏗️ Project Developer</option>
-            <option value="validator">✅ Validator / VVB</option>
+            <option value="validator">✅ Validator / Verifier</option>
             <option value="buyer">💼 Corporate Buyer</option>
-            <option value="auditor">🔎 Auditor</option>
+            <option value="auditor">🔎 Independent Auditor</option>
+            <option value="admin">⚙️ Admin (Full Sandbox)</option>
           </select>
         </div>
         <div class="topbar-links">
-          <a href="index.html">Home</a>
-          <a href="https://github.com/GreyMisnomer/GreyMisnomer" target="_blank">GitHub</a>
+          <a href="index.html">← Explorer</a>
         </div>
       </div>
     </header>
@@ -130,63 +133,77 @@
 
     <main class="content">
 
-      <!-- ════════════ VIEW: Dashboard ════════════ -->
-      ﻿      <!-- 📊 VIEW: Dashboard -->
+      <!-- ════════════ VIEW: Overview / Dashboard ════════════ -->
       <div class="view active" id="view-dashboard">
-        <h2 class="page-title">Dashboard</h2>
-        <p class="page-desc">Overview of the carbon credit registry state in this session.</p>
-        <div class="metrics-grid">
-          <div class="metric-card" style="border-top: 3px solid var(--blue)">
-            <span class="metric-val" id="dash-projects">0</span>
-            <span class="metric-lbl">Projects</span>
-          </div>
+        <h2 class="page-title" id="dashTitle">Public Registry Overview</h2>
+        <p class="page-desc" id="dashDesc">Verified carbon credits from the public ledger. Switch roles above to walk through Developer, Verifier, Buyer, or Auditor workflows.</p>
+
+        <!-- Verified Public Archive Summary (Always truthful, never empty 0/0) -->
+        <div class="metrics-grid metrics-grid-4" id="publicArchiveSnapshotCard">
           <div class="metric-card" style="border-top: 3px solid var(--green)">
-            <span class="metric-val" id="dash-credits">0</span>
-            <span class="metric-lbl">Credits Minted</span>
+            <span class="metric-val" id="dash-pub-events">—</span>
+            <span class="metric-lbl">Verified Records</span>
           </div>
-          <div class="metric-card" style="border-top: 3px solid var(--purple)">
-            <span class="metric-val" id="dash-listings">0</span>
-            <span class="metric-lbl">Marketplace Listings</span>
-          </div>
-          <div class="metric-card" style="border-top: 3px solid var(--red)">
-            <span class="metric-val" id="dash-retired">0</span>
-            <span class="metric-lbl">Retired</span>
+          <div class="metric-card" style="border-top: 3px solid var(--blue)">
+            <span class="metric-val" id="dash-pub-active">—</span>
+            <span class="metric-lbl">Active Credits (tCO2e)</span>
           </div>
           <div class="metric-card" style="border-top: 3px solid var(--amber)">
-            <span class="metric-val" id="dash-pending">0</span>
-            <span class="metric-lbl">Pending Verification</span>
+            <span class="metric-val" id="dash-pub-retired">—</span>
+            <span class="metric-lbl">Retired Permanently</span>
+          </div>
+          <div class="metric-card" style="border-top: 3px solid var(--purple)">
+            <span class="metric-val" id="dash-pub-status" style="font-size:1.2rem;">Checking…</span>
+            <span class="metric-lbl">Ledger Integrity</span>
           </div>
         </div>
 
-        <div class="result-card" style="margin-top: 2rem;">
-          <h4 style="display:flex;align-items:center;gap:0.5rem;margin-bottom:1.5rem">
-            <svg height="20" width="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--blue)"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-            Quick Start Guide
-          </h4>
-          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:1.5rem;">
-            <div style="background:var(--bg);padding:1rem;border-radius:8px;border:1px solid var(--border)">
-              <div style="width:24px;height:24px;background:var(--blue);color:white;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:0.8rem;font-weight:700;margin-bottom:0.75rem;">1</div>
-              <strong style="color:var(--text);display:block;margin-bottom:0.25rem">Register Project</strong>
-              <span style="color:var(--muted);font-size:0.85rem">Start in <a href="#" onclick="navigate('projects')">Projects</a> to register a new carbon reduction initiative.</span>
+        <!-- Sandbox Session Summary (Shown on active mutating roles or when session has records) -->
+        <div id="sessionMetricsSection" style="display:none; margin-top:1.75rem;">
+          <h4 style="font-size:0.85rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); margin-bottom:0.75rem;">Current Sandbox Session</h4>
+          <div class="metrics-grid">
+            <div class="metric-card" style="border-top: 3px solid var(--blue)">
+              <span class="metric-val" id="dash-projects">0</span>
+              <span class="metric-lbl">Projects</span>
             </div>
-            <div style="background:var(--bg);padding:1rem;border-radius:8px;border:1px solid var(--border)">
-              <div style="width:24px;height:24px;background:var(--blue);color:white;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:0.8rem;font-weight:700;margin-bottom:0.75rem;">2</div>
-              <strong style="color:var(--text);display:block;margin-bottom:0.25rem">Upload MRV & Verify</strong>
-              <span style="color:var(--muted);font-size:0.85rem">Upload data in <a href="#" onclick="navigate('mrv')">MRV Data</a>, then approve it in <a href="#" onclick="navigate('verification')">Verification</a>.</span>
+            <div class="metric-card" style="border-top: 3px solid var(--green)">
+              <span class="metric-val" id="dash-credits">0</span>
+              <span class="metric-lbl">Credits Issued</span>
             </div>
-            <div style="background:var(--bg);padding:1rem;border-radius:8px;border:1px solid var(--border)">
-              <div style="width:24px;height:24px;background:var(--blue);color:white;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:0.8rem;font-weight:700;margin-bottom:0.75rem;">3</div>
-              <strong style="color:var(--text);display:block;margin-bottom:0.25rem">Mint & Trade</strong>
-              <span style="color:var(--muted);font-size:0.85rem">Mint credits in <a href="#" onclick="navigate('registry')">Registry</a> and list them on the <a href="#" onclick="navigate('marketplace')">Marketplace</a>.</span>
+            <div class="metric-card" style="border-top: 3px solid var(--purple)">
+              <span class="metric-val" id="dash-listings">0</span>
+              <span class="metric-lbl">For Sale</span>
+            </div>
+            <div class="metric-card" style="border-top: 3px solid var(--red)">
+              <span class="metric-val" id="dash-retired">0</span>
+              <span class="metric-lbl">Retired</span>
+            </div>
+            <div class="metric-card" style="border-top: 3px solid var(--amber)">
+              <span class="metric-val" id="dash-pending">0</span>
+              <span class="metric-lbl">Awaiting Review</span>
             </div>
           </div>
         </div>
 
-        <div class="result-card" style="margin-top: 2rem;">
-          <h4 style="margin-bottom:1.5rem">Recent Activity</h4>
-          <div id="recentActivityFeed" style="display:flex;flex-direction:column;gap:1rem;">
-            <div style="color:var(--muted);font-size:0.9rem;text-align:center;padding:2rem;">No recent activity in this session.</div>
+        <div class="result-card" style="margin-top: 1.75rem;">
+          <h4 style="margin-bottom:1.1rem">What would you like to do?</h4>
+          <div class="role-guide-grid" id="dashRoleActions"></div>
+        </div>
+
+        <div class="result-card" id="recentActivityCard" style="margin-top: 1.75rem; display:none;">
+          <h4 style="margin-bottom:1rem">Recent Session Activity</h4>
+          <div id="recentActivityFeed" style="display:flex;flex-direction:column;gap:0.75rem;">
+            <div style="color:var(--muted);font-size:0.9rem;text-align:center;padding:1.25rem;">No session actions yet.</div>
           </div>
+        </div>
+      </div>
+
+      <!-- ════════════ VIEW: Inline Restricted / Not Found State ════════════ -->
+      <div class="view" id="view-access-message">
+        <div class="access-card">
+          <h3 id="accessCardTitle">Page Not Available</h3>
+          <p id="accessCardDesc">This page is restricted for your current role or does not exist.</p>
+          <div class="access-actions" id="accessCardActions"></div>
         </div>
       </div>
 
@@ -224,7 +241,7 @@
       </div>
 
       <!-- ════════════ VIEW: Projects ════════════ -->
-      ﻿      <!-- 🌳 VIEW: Projects -->
+            <!-- 🌳 VIEW: Projects -->
       <div class="view" id="view-projects">
         <h2 class="page-title">Projects</h2>
         <p class="page-desc">Register a new carbon reduction project. Once registered, you can upload MRV data for this project.</p>
@@ -261,7 +278,7 @@
       </div>
 
 
-﻿      <!-- 📡 VIEW: MRV Data -->
+      <!-- 📡 VIEW: MRV Data -->
       <div class="view" id="view-mrv">
         <div class="rfc-tag">RFC-003 3.1 / 3.2</div>
         <h2 class="page-title">MRV Data & Commitment</h2>
@@ -326,7 +343,7 @@
       </div>
 
 
-﻿      <!-- ✅ VIEW: Verification -->
+      <!-- ✅ VIEW: Verification -->
       <div class="view" id="view-verification">
         <div class="rfc-tag">RFC-001 3.1</div>
         <h2 class="page-title">Verification & Attestation</h2>
@@ -335,7 +352,7 @@
       </div>
 
 
-﻿      <!-- 📦 VIEW: Registry -->
+      <!-- 📦 VIEW: Registry -->
       <div class="view" id="view-registry">
         <div class="rfc-tag">RFC-002 3</div>
         <h2 class="page-title">Registry Explorer</h2>
@@ -382,7 +399,7 @@
       </div>
 
 
-﻿      <!-- 💼 VIEW: Portfolio -->
+      <!-- 💼 VIEW: Portfolio -->
       <div class="view" id="view-portfolio">
         <h2 class="page-title">Portfolio</h2>
         <p class="page-desc">Credits owned by the current session identity. Retire credits to generate Proof-of-Offset (PoO).</p>
@@ -402,7 +419,7 @@
       </div>
 
 
-﻿      <!-- 🔎 VIEW: Audit -->
+      <!-- 🔎 VIEW: Audit -->
       <div class="view" id="view-audit">
         <div class="rfc-tag">RFC-001 §5 · RFC-004 Event Log · OpenTimestamps Bitcoin Anchor</div>
         <h2 class="page-title">Protocol Audit & In-Browser WASM Verifier</h2>
@@ -641,7 +658,7 @@
       </div>
 
 
-﻿      <!-- ⚙️ VIEW: Administration -->
+      <!-- ⚙️ VIEW: Administration -->
       <div class="view" id="view-admin">
         <h2 class="page-title">Administration</h2>
         <p class="page-desc">Manage your demo session, switch identities, and configure the demonstration environment.</p>

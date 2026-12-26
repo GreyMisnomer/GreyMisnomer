@@ -249,9 +249,10 @@ test.describe('RFC-009 (Stage 4.9) Sovereign Node v2 Workbench & SPV Explorer', 
 
     await page.goto('/app.html');
     await page.waitForSelector('#nodeStatusBadge', { timeout: 15000 });
-    await expect(page.locator('#nodeStatusText')).toHaveText('Auth Required (.cookie)');
+    await expect(page.locator('#nodeStatusText')).toHaveText('Public Archive');
 
     await page.click('#nodeStatusBadge');
+    await expect(page.locator('#nodeStatusText')).toHaveText('Auth Required (.cookie)', { timeout: 10000 });
     await expect(page.locator('#daemonModalContent')).toContainText('HTTP 401 Unauthorized');
 
     // Non-loopback RPC URL must be blocked to prevent leaking .cookie tokens

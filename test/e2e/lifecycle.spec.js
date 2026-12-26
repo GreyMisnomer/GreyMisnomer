@@ -59,7 +59,20 @@ test.describe('End-to-End Carbon Credit Lifecycle', () => {
     await expect(page.locator('#reg-total-batches')).toHaveText('1');
     await expect(page.locator('#reg-total-active')).toContainText('1,000');
 
-    // 6. Navigate to Portfolio & execute partial retirement
+    // 5b. Developer lists credits on Marketplace
+    await page.locator('#view-registry button:has-text("List")').first().click();
+    await expect(page.locator('#badge-marketplace')).toHaveText('1');
+
+    // 6. Switch to Corporate Buyer -> Buy from Marketplace -> Confirm Purchase Modal -> Portfolio
+    await page.selectOption('#roleSwitcher', 'buyer');
+    await page.click('#nav-marketplace');
+    await expect(page.locator('#view-marketplace')).toHaveClass(/active/);
+    await page.locator('#view-marketplace button:has-text("Buy"), #view-marketplace button:has-text("Purchase")').first().click();
+    await expect(page.locator('#purchaseModal')).toBeVisible();
+    await page.locator('#purchaseModal button:has-text("Confirm Purchase")').click();
+    await expect(page.locator('#purchaseModal')).toBeHidden();
+
+    // Navigate to Buyer Portfolio & execute partial retirement
     await page.click('#nav-portfolio');
     await expect(page.locator('#view-portfolio')).toHaveClass(/active/);
 
@@ -74,7 +87,8 @@ test.describe('End-to-End Carbon Credit Lifecycle', () => {
     await expect(page.locator('button:has-text("Export PDF Certificate")').first()).toBeVisible();
     await expect(page.locator('button:has-text("Download JSON Receipt")').first()).toBeVisible();
 
-    // 7. Audit view verification of in-memory session invariants
+    // 7. Auditor view verification of in-memory session invariants
+    await page.selectOption('#roleSwitcher', 'auditor');
     await page.click('#nav-audit');
     await expect(page.locator('#view-audit')).toHaveClass(/active/);
 

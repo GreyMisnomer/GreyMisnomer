@@ -23,8 +23,8 @@ test.describe('Role-Based Access Control (RBAC) Core Flows', () => {
     // Switch to Buyer
     await page.selectOption('#roleSwitcher', 'buyer');
     
-    // Ensure buyer cannot see the Projects tab in sidebar (it should be locked)
-    await expect(page.locator('#nav-projects')).toHaveClass(/locked/);
+    // Ensure buyer cannot see the Projects tab in sidebar (truly hidden, not just dimmed)
+    await expect(page.locator('#nav-projects')).toBeHidden();
     
     // Force navigate via JS (simulate malicious buyer)
     await page.evaluate(() => window.navigate('projects'));
@@ -55,37 +55,56 @@ test.describe('Role-Based Access Control (RBAC) Core Flows', () => {
     await expect(toast).not.toHaveClass(/show/);
   });
 
-  test('Locked nav items are visually dimmed for each role', async ({ page }) => {
+  test('Unauthorized nav items are truly hidden for each role (not just dimmed)', async ({ page }) => {
     await page.goto('/app.html');
     await page.waitForSelector('#roleSwitcher', { timeout: 15000 });
 
-    // Buyer: projects, mrv, verification, governance should be locked
+    // Default role is read-only Public Viewer
+    await expect(page.locator('#roleSwitcher')).toHaveValue('viewer');
+    await expect(page.locator('#nav-projects')).toBeHidden();
+    await expect(page.locator('#nav-signer')).toBeHidden();
+    await expect(page.locator('#nav-mempool')).toBeHidden();
+    await expect(page.locator('#btnKeyManager')).toBeHidden();
+    await expect(page.locator('#btnMempoolTracker')).toBeHidden();
+
+    // Buyer: projects, mrv, verification, governance, admin hidden
     await page.selectOption('#roleSwitcher', 'buyer');
-    await expect(page.locator('#nav-projects')).toHaveClass(/locked/);
-    await expect(page.locator('#nav-mrv')).toHaveClass(/locked/);
-    await expect(page.locator('#nav-verification')).toHaveClass(/locked/);
-    await expect(page.locator('#nav-governance')).toHaveClass(/locked/);
-    // marketplace, portfolio, registry, audit, dashboard should NOT be locked
-    await expect(page.locator('#nav-marketplace')).not.toHaveClass(/locked/);
-    await expect(page.locator('#nav-portfolio')).not.toHaveClass(/locked/);
-    await expect(page.locator('#nav-dashboard')).not.toHaveClass(/locked/);
+    await expect(page.locator('#nav-projects')).toBeHidden();
+    await expect(page.locator('#nav-mrv')).toBeHidden();
+    await expect(page.locator('#nav-verification')).toBeHidden();
+    await expect(page.locator('#nav-governance')).toBeHidden();
+    await expect(page.locator('#nav-admin')).toBeHidden();
+    // marketplace, portfolio, audit, dashboard visible
+    await expect(page.locator('#nav-marketplace')).toBeVisible();
+    await expect(page.locator('#nav-portfolio')).toBeVisible();
+    await expect(page.locator('#nav-dashboard')).toBeVisible();
 
-    // Validator: projects, mrv, marketplace, portfolio should be locked
+    // Validator: projects, mrv, marketplace, portfolio, signer, mempool hidden
     await page.selectOption('#roleSwitcher', 'validator');
-    await expect(page.locator('#nav-projects')).toHaveClass(/locked/);
-    await expect(page.locator('#nav-mrv')).toHaveClass(/locked/);
-    await expect(page.locator('#nav-marketplace')).toHaveClass(/locked/);
-    await expect(page.locator('#nav-portfolio')).toHaveClass(/locked/);
-    // governance, verification, registry, audit should NOT be locked
-    await expect(page.locator('#nav-governance')).not.toHaveClass(/locked/);
-    await expect(page.locator('#nav-verification')).not.toHaveClass(/locked/);
+    await expect(page.locator('#nav-projects')).toBeHidden();
+    await expect(page.locator('#nav-mrv')).toBeHidden();
+    await expect(page.locator('#nav-marketplace')).toBeHidden();
+    await expect(page.locator('#nav-portfolio')).toBeHidden();
+    await expect(page.locator('#nav-signer')).toBeHidden();
+    await expect(page.locator('#nav-mempool')).toBeHidden();
+    // governance, verification, registry, audit visible
+    await expect(page.locator('#nav-governance')).toBeVisible();
+    await expect(page.locator('#nav-verification')).toBeVisible();
 
-    // Admin: nothing should be locked
+    // Auditor: strictly read-only — NO signer, NO queue, NO keys button
+    await page.selectOption('#roleSwitcher', 'auditor');
+    await expect(page.locator('#nav-signer')).toBeHidden();
+    await expect(page.locator('#nav-mempool')).toBeHidden();
+    await expect(page.locator('#btnKeyManager')).toBeHidden();
+    await expect(page.locator('#btnMempoolTracker')).toBeHidden();
+
+    // Admin: all modules visible
     await page.selectOption('#roleSwitcher', 'admin');
-    await expect(page.locator('#nav-projects')).not.toHaveClass(/locked/);
-    await expect(page.locator('#nav-governance')).not.toHaveClass(/locked/);
-    await expect(page.locator('#nav-marketplace')).not.toHaveClass(/locked/);
-    await expect(page.locator('#nav-verification')).not.toHaveClass(/locked/);
+    await expect(page.locator('#nav-projects')).toBeVisible();
+    await expect(page.locator('#nav-governance')).toBeVisible();
+    await expect(page.locator('#nav-marketplace')).toBeVisible();
+    await expect(page.locator('#nav-verification')).toBeVisible();
+    await expect(page.locator('#nav-signer')).toBeVisible();
   });
 
   test('Role switch auto-redirects to dashboard if current view is locked', async ({ page }) => {

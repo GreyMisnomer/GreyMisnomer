@@ -16,12 +16,13 @@ test.describe('RFC-007 Sovereign Node RPC Adapter & BigInt Accounting', () => {
     await page.waitForFunction(() => typeof window.openDaemonModal === 'function');
 
     const badgeText = page.locator('#nodeStatusText');
-    await expect(badgeText).toHaveText('WASM Sandbox');
+    await expect(badgeText).toHaveText('Public Archive');
 
-    // Click badge to open modal
+    // Click badge to probe on demand (no auto-probe error on initial page load)
     await page.click('#nodeStatusBadge');
     const modal = page.locator('#modalDaemon');
     await expect(modal).toHaveClass(/show/);
+    await expect(badgeText).toHaveText('WASM Sandbox', { timeout: 10000 });
     await expect(page.locator('#daemonModalContent')).toContainText('Local daemon offline');
 
     // Close modal
@@ -56,12 +57,12 @@ test.describe('RFC-007 Sovereign Node RPC Adapter & BigInt Accounting', () => {
     await page.goto('/app.html');
     await page.waitForSelector('#nodeStatusBadge', { timeout: 15000 });
 
+    // Click badge (or visit #wallet) to probe daemon on demand
+    await page.click('#nodeStatusBadge');
+
     // Verify topbar badge indicates Sovereign Node
     const badgeText = page.locator('#nodeStatusText');
     await expect(badgeText).toHaveText('Sovereign Node (:9482)', { timeout: 10000 });
-
-    // Open modal and verify rendered metrics
-    await page.click('#nodeStatusBadge');
     await expect(page.locator('#daemonModalChainId')).toHaveText('gm-regtest-1');
     await expect(page.locator('#daemonModalTreeSize')).toHaveText('128');
     await expect(page.locator('#daemonModalEpoch')).toHaveText('4');

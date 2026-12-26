@@ -567,7 +567,7 @@ function renderTrustStrip() {
     }
   }
   linkRow.appendChild(
-    el('a', { className: 'btn btn-secondary btn-sm', href: 'app.html', textContent: 'Open Full SPV Verifier →' })
+    el('a', { className: 'btn btn-secondary btn-sm', href: 'app.html#verify', textContent: 'Open Full Proof Verifier →' })
   );
   body.appendChild(linkRow);
 }

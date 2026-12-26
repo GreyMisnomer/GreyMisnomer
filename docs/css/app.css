@@ -104,52 +104,79 @@ body {
 
 /* TOPBAR */
 .topbar {
-  height: 64px;
+  min-height: 60px;
+  height: auto;
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 2rem;
-  background: rgba(10, 13, 20, 0.8);
+  flex-wrap: wrap;
+  gap: 0.5rem 0.85rem;
+  padding: 0.55rem 1.5rem;
+  background: rgba(10, 13, 20, 0.94);
   backdrop-filter: blur(12px);
   z-index: 5;
+  flex-shrink: 0;
+}
+
+.topbar-controls {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-left: auto;
 }
 
 .role-switcher {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  gap: 0.45rem;
 }
 .role-switcher label {
-  font-size: 0.85rem;
+  font-size: 0.82rem;
   color: var(--muted);
 }
 .role-switcher select {
   background: var(--bg2);
   color: var(--text);
   border: 1px solid var(--border);
-  padding: 0.4rem 0.75rem;
+  padding: 0.36rem 0.65rem;
   border-radius: 6px;
   font-family: var(--sans);
-  font-size: 0.9rem;
+  font-size: 0.84rem;
   cursor: pointer;
 }
 
 .demo-badge {
-  background: rgba(236, 178, 46, 0.15);
+  background: rgba(236, 178, 46, 0.14);
   color: var(--amber);
-  padding: 0.4rem 0.75rem;
-  border-radius: 6px;
-  font-size: 0.75rem;
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
   font-weight: 600;
   border: 1px solid rgba(236, 178, 46, 0.3);
+  white-space: nowrap;
+}
+
+.demo-badge.readonly {
+  background: rgba(52, 211, 153, 0.12);
+  color: var(--green);
+  border-color: rgba(52, 211, 153, 0.3);
+}
+
+.topbar-links {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
 }
 
 .topbar-links a {
   color: var(--muted);
   text-decoration: none;
-  font-size: 0.9rem;
-  margin-left: 1.5rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+  margin-left: 0;
+  white-space: nowrap;
 }
 .topbar-links a:hover {
   color: var(--text);
@@ -468,14 +495,105 @@ body {
   transform: translateX(0);
   pointer-events: auto;
 }
-/* ── Locked Nav Items (RBAC) ── */
+/* ── Role-Only Nav Visibility (RBAC: truly hidden, not dimmed) ── */
 .nav-item.locked {
-  opacity: 0.35;
-  cursor: not-allowed;
-  pointer-events: auto;  /* allow click so toast fires */
+  display: none !important;
 }
-.nav-item.locked:hover {
-  background: transparent;
+.nav-section.empty-section {
+  display: none !important;
+}
+.access-card {
+  max-width: 560px;
+  margin: 3rem auto;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 2rem;
+  text-align: center;
+}
+.access-card h3 {
+  font-size: 1.25rem;
+  margin-bottom: 0.5rem;
+  color: var(--text);
+}
+.access-card p {
+  font-size: 0.92rem;
+  color: var(--muted);
+  margin-bottom: 1.25rem;
+  line-height: 1.55;
+}
+.access-actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.metrics-grid-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.role-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+@media (max-width: 900px) {
+  .metrics-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  body {
+    flex-direction: column;
+    height: auto;
+    min-height: 100vh;
+    overflow: auto;
+  }
+  .sidebar {
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+  .sidebar-brand {
+    padding: 0.85rem 1.25rem;
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+  }
+  .sidebar-brand img {
+    height: 30px !important;
+    margin-bottom: 0 !important;
+  }
+  .sidebar-brand .subtitle,
+  .sidebar-footer {
+    display: none;
+  }
+  .nav-section {
+    padding: 0.35rem 0.75rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    align-items: center;
+  }
+  .nav-section-title {
+    display: none;
+  }
+  .nav-item {
+    margin-bottom: 0;
+    padding: 0.42rem 0.65rem;
+    font-size: 0.82rem;
+  }
+  .role-guide-grid {
+    grid-template-columns: 1fr;
+  }
+  .topbar {
+    padding: 0.55rem 1rem;
+  }
+  .topbar-controls {
+    margin-left: 0;
+  }
+}
+@media (max-width: 480px) {
+  .metrics-grid-4 {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* ── Public Ledger Verifier & Invariant Checks ── */
@@ -730,6 +848,9 @@ body {
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
   backdrop-filter: blur(8px);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+.topbar-key-btn.role-hidden {
+  display: none !important;
 }
 .topbar-key-btn:hover {
   background: rgba(88, 166, 255, 0.15) !important;
