@@ -10,11 +10,10 @@
 
 | Surface | Current State | Commit / Tag | Verification Status |
 | :--- | :--- | :--- | :--- |
-| **GitHub Pages (Live Remote)** | Old `v1.0` explorer (`bb255a9` + bot manifest `a1c1eaa`) | `origin/main` @ `a1c1eaa` | `pages.yml` green; `events.jsonl.ots` + `checkpoints/5.json.ots` persisted |
-| **Local `main` (Unpushed, `ahead 3`)** | New Public Explorer, CORS + `.cookie` Base64/ct-eq auth fix, role-only plain-English `app.html`, topbar/mobile fixes, hash deep-link router, Marketplace E2E | `08ef414`, `577f3cb`, `275c632` | **38/38** Playwright E2E (`30.9s`), **30/30** `greymisnomerd` tests, real `.cookie` browser↔daemon check, desktop/mobile screenshots inspected |
-| **Published Release Binaries** | Prebuilt CLI + Daemon for 5 targets + `SHA256SUMS.txt` | Tag `v2.0.0-alpha` @ `2108995` | All 7 CI jobs green; **does NOT yet contain the `577f3cb` `.cookie` CORS preflight fix** |
-| **Core Workspace & Benchmark** | Hybrid UCO, 3-root `CheckpointHeaderV2`, RFC 9162 tiles, C2SP witnesses, `mobile-ffi` SDK, QR PoO parity | `main` (`5e530c3` baseline) | **185/185** Rust tests (`5e530c3`); `100,002` tx in `4.420s` (`22,622 tx/s`, `2.2 µs` UCO / `2.4 µs` PoO SPV) |
-| **Local Preview Server** | Serving local `docs/` (unpushed changes) | `http://127.0.0.1:8100/` | Running locally for maintainer review |
+| **GitHub Pages (Live Remote)** | Live Public Explorer, CORS + `.cookie` Base64/ct-eq auth fix, role-only plain-English `app.html`, hash deep-link router, `v2.0.1-alpha` downloads | `origin/main` @ `v2.0.1-alpha` | `pages.yml` green; `events.jsonl.ots` + `checkpoints/5.json.ots` confirmed at **`BTC #981666`** |
+| **Published Release Binaries** | Prebuilt CLI + Daemon for 5 targets + `SHA256SUMS.txt` (includes `577f3cb` `.cookie` CORS preflight fix) | Tag `v2.0.1-alpha` @ `92bb1af` | Run `52085116080`: all 7 CI jobs green; all 6 assets HTTP `200` (`v2.0.0-alpha` kept frozen @ `2108995`) |
+| **Core Workspace & Benchmark** | Hybrid UCO, 3-root `CheckpointHeaderV2`, RFC 9162 tiles, C2SP witnesses, `mobile-ffi` SDK, QR PoO parity | `main` (`b9ab2fc` / `92bb1af`) | **185/185** Rust tests (incl. `#981666` `.ots`); `100,002` tx in `4.420s` (`22,622 tx/s`, `2.2 µs` UCO / `2.4 µs` PoO SPV) |
+| **Local Preview Server** | Serving local `docs/` | `http://127.0.0.1:8100/` | Running locally (`task-4347`) |
 
 *(Note: Keep `v2.0.0-alpha` frozen forever now that it is published. Ship binary fixes via a new tag such as `v2.0.1-alpha`.)*
 
@@ -151,8 +150,8 @@ These are intentionally deferred until real usage, external toolchains, or gover
 
 ## 7. Quick Execution Tracker
 
-- [ ] **P0.1** Push `08ef414..275c632` → verify live `pages.yml` & GitHub Pages
-- [ ] **P0.2** Tag & publish `v2.0.1-alpha` (`.cookie` CORS fix) → update `docs/index.html` download links
+- [x] **P0.1** Push `08ef414..8d2112c` → verify live `pages.yml` (`52084404242` / `52084589326`, **`BTC #981666`**) & GitHub Pages
+- [x] **P0.2** Tag & publish `v2.0.1-alpha` (`.cookie` CORS fix, run `52085116080`) → update `docs/index.html` download links
 - [ ] **P1.1** Human-readable Before/After signing previews & `#verify` direct QR/SPV access
 - [ ] **P1.2** Dynamic port string in `explorer.js` + real signed QR PoO fixture E2E test
 - [ ] **P1.3** Real Mac + Windows prebuilt `v2.0.1-alpha` drill (`VERIFY.md` + `.cookie` + static tiles/Tor)

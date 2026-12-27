@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test');
 
 test.describe('Public Ledger Explorer Gateway (docs/index.html)', () => {
-  test('Loads live WASM-verified archive stats, clean feed, proof strip, and v2.0.0-alpha downloads with zero console errors', async ({ page }) => {
+  test('Loads live WASM-verified archive stats, clean feed, proof strip, and v2.0.1-alpha downloads with zero console errors', async ({ page }) => {
     const errors = [];
     page.on('console', (msg) => {
       if (msg.type() === 'error') errors.push(msg.text());
@@ -28,8 +28,8 @@ test.describe('Public Ledger Explorer Gateway (docs/index.html)', () => {
     await expect(page.locator('#pillReplay')).toContainText('VERIFIED');
     await expect(page.locator('#pillCheckpoint')).toContainText('VALID');
 
-    // Downloads point directly to v2.0.0-alpha archives
-    await expect(page.locator('#downloads')).toContainText('v2.0.0-alpha');
+    // Downloads point directly to v2.0.1-alpha archives
+    await expect(page.locator('#downloads')).toContainText('v2.0.1-alpha');
     await expect(page.locator('a[href*="grey-misnomer-aarch64-apple-darwin.tar.gz"]')).toBeVisible();
     await expect(page.locator('a[href*="grey-misnomer-x86_64-pc-windows-msvc.zip"]')).toBeVisible();
 
