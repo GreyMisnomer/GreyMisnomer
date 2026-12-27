@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.0.1-alpha] - 2026-12-27
+
+### Milestone: Browser `.cookie` Auth/CORS Fix, Public Explorer Gateway & Role-Only App
+
+This patch release ships the critical browser-to-daemon CORS preflight and `.cookie` Basic auth fix (`577f3cb`) so users downloading prebuilt binaries can connect the live GitHub Pages explorer directly to a default `.cookie`-authenticated `greymisnomerd` node on `:9482`, alongside the new public WASM explorer (`bb255a9`), strict role-only `app.html` (`275c632`), Bitcoin-confirmed checkpoint `.ots` persistence (`763c688`), and prioritized `docs/LAUNCH_ROADMAP.md` (`8d2112c`).
+
+### Fixed
+- **Browser CORS Preflight & `.cookie` Basic Auth (`src/daemon/src/rpc.rs`):**
+  - Moved `CorsLayer` outside `auth_middleware` and bypassed `Method::OPTIONS` in `auth_middleware` so browser preflights succeed and `401` responses include CORS headers.
+  - Replaced broken `hex::decode` + `.ends_with()` `Basic` auth check with a zero-dependency RFC 4648 Base64 decoder (`as_chunks::<4>().0`) and `constant_time_eq`.
+- **Explorer Contrast, Mobile Layout & Honest Live States (`docs/index.html`, `docs/css/explorer.css`, `docs/js/explorer.js`):**
+  - Passed WCAG AA contrast (`--dim: #8c9db5`, `--muted: #a1b0c4`), anchored `#localNodeDrawer` inside the sticky header, compacted mobile header, fixed tablet wrapping, and added dynamic KPI labels, honest empty-node messaging, stricter `entryMatchesQuery()`, UTF-8 QR byte/quorum checks, and `ipfs.io` gateway fallback alongside `dweb.link`.
+- **Role-Only UI, Topbar/Mobile Fixes & Clean Markup (`docs/app.html`, `docs/css/app.css`, `docs/js/app.js`):**
+  - Stripped 7 stray UTF-8 BOMs, replaced fixed-height topbar and inline 4-column KPI grid with responsive wrapping layouts, stopped unprompted `:9482` auto-probing on default load (`0` console errors), and enforced `display: none` role-only visibility (`Public Viewer (Read-Only)` default with no signing/queue/key controls).
+- **CI Persistence & Stale `.ots` Fixture (`.github/workflows/pages.yml`, `src/core/tests/fixtures/stale_events.jsonl.ots`):**
+  - Persisted `checkpoints/*.ots` and `docs/checkpoints/*.ots` in `pages.yml` (`checkpoints/5.json.ots` and `events.jsonl.ots` confirmed at Bitcoin block `#981666` in `b9ab2fc`) and froze the historical `3776`-byte stale proof fixture for deterministic rejection tests.
+
+### Added
+- **Live Public Carbon Credit Explorer Gateway (`docs/index.html`, `docs/js/explorer.js`, `docs/css/explorer.css`, `test/e2e/explorer.spec.js`):** Zero-`innerHTML`, zero-`particles.js` WASM-verified explorer with progressive proof disclosure, direct prebuilt download cards, and live local node drawer.
+- **Hash Deep-Link Router & Role/Marketplace E2E Suite (`docs/js/app.js`, `test/e2e/roles_and_deeplinks.spec.js`):** Inline `#view-access-message` handling for restricted and unknown hash routes (`#explore`, `#dashboard`, `#verify`, `#wallet`, `#sandbox`, `#projects`, `#not-found`) plus unified plain-English `ROLE_PROFILES`.
+- **Governance-Gated Stage 5 Draft & Launch Roadmap (`docs/rfc/rfc-011.md`, `docs/LAUNCH_ROADMAP.md`):** Recorded the 5-point Governance Gate keeping Stage 5 FROST paused (`Draft — Governance-Gated`) and established the `P0 → P1 → P2 → P3` single source of truth.
+
+---
+
 ## [2.0.0-alpha] - 2026-12-25
 
 ### Milestone: Sovereign Daemon, Hybrid UCO Ledger, Firewall-Proof P2P, Live v2 Workbench & Mobile SPV SDK Core (`RFC-007`–`RFC-010`)
